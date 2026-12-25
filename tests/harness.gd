@@ -286,6 +286,20 @@ func _physics_jobs() -> void:
 		check(g.stats.smash == 2 and g.stats.hits == 0, "zoomies smash through crate and cable")
 		check(g.stats.gaps == 1 and g.state == "run", "zoomies never run off a ledge")
 		return true])
+	_jobs.append(["", func():
+		_begin(func():
+			var b := g.add_building(-900.0, 500.0, 9000.0, 0.0, false, 500.0)
+			for i in 6:
+				b.add_obstacle("crate", 2000.0 + i * 700.0), 500.0)
+		bot = true
+		opt["hints"] = {},
+	func():
+		if g.hud.hint != "":
+			opt.hints[g.hud.hint + str(g.stats.jumps)] = true
+		if g.stats.jumps < 6 and g.state == "run" and _t < 15.0:
+			return false
+		check(opt.hints.has("TAP TO JUMP0") and not opt.hints.has("TAP TO JUMP3"), "tutorial teaches a move, then gets out of the way")
+		return true])
 	_jobs.append(["", func(): _begin(_flat, 500.0), func():
 		if _t > 1.0 and g.hearts == 3 and g.stats.milk == 0:
 			g.hearts = 2

@@ -127,9 +127,9 @@ func _draw() -> void:
 	if show_controls:
 		_button(jump_center(), true, press_jump)
 		_button(slide_center(), false, press_slide)
-	if hint != "":
+	if hint != "" and toasts.is_empty():  # one message at a time
 		var y := size.y * 0.335 + 5.0 * sin(_t * 5.0)
-		text(Vector2(cx, y), hint, 58, CREAM, 0.5, 14)
+		text(Vector2(size.x * 0.66, y), hint, 50, CREAM, 0.5, 13)  # clear of the cat
 	if toasts.size() > 0:
 		_toast(toasts[0][0], toasts[0][1])
 	if zoom_k > 0.0:
