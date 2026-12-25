@@ -48,13 +48,17 @@ Maintained by [teja-bot5](https://github.com/teja-bot5).
 
 ## ✨ Features
 
-- 🐈‍⬛ Expressive, animated black cat with running, jumping, sliding, and sitting animations.
-- 🏙️ Hand-drawn comic-style Indian rooftops with exposed brick, cracked plaster, water tanks, AC units, rugs, wires, and layered city backgrounds.
-- 🚧 Clear obstacle actions: jump over crates, broken walls, water tanks, and AC units; slide under hanging rugs and low cable bundles.
-- ♾️ Endless rooftop generation with gradually increasing speed and difficulty.
-- ❤️ Three hearts, 🐟 fish collectibles, score, saved best score, and instant restart.
-- 🔊 Synthesised sound effects, ambience, and music with an ON / LOW / OFF control.
-- 📴 Works fully offline after installation.
+- 🐈‍⬛ Painted black cat with a real gallop, air flip, belly slide and squash on landing.
+- 🏙️ Hand-painted Indian rooftops with Telugu shop boards, in five parallax layers.
+- 🌗 The day moves as you run: afternoon, golden hour, dusk, lit-up night, dawn.
+- 🚧 Three answers to learn: jump (crate, wall, tank, AC), slide (blue rug, danger board), stay low (kite).
+- 🛏️ Charpais that throw you at the sky.
+- ⚡ Fish fill the ring around the cat's face. When it is full: zoomies. Smash through everything.
+- 🔥 Clean moves and close calls build a combo up to x5.
+- 🎯 Three goals at a time. Clearing a set raises your score multiplier for good.
+- 📿 Spend fish on five collars. 🥛 Milk gives a heart back.
+- 🎵 Music in raga Hindolam that adds veena and dhol as the run heats up.
+- 📴 Fully offline. No ads, no accounts, no data collected.
 
 ---
 
@@ -64,9 +68,10 @@ Maintained by [teja-bot5](https://github.com/teja-bot5).
 |--------|---------|
 | **Play** | Tap **PLAY** on the home screen |
 | **Jump** | Tap anywhere on the screen or use the on-screen cat button |
+| **Air flip** | Tap again in the air |
 | **Slide** | Swipe down or use the on-screen arrow button |
 | **Pause** | Tap the pause button at the top right |
-| **Sound** | Tap **SOUND** to cycle through ON, LOW, and OFF |
+| **Sound** | Tap the speaker to cycle through on, low and off |
 
 ---
 
@@ -89,7 +94,15 @@ Open `project.godot` in Godot and launch the main scene.
 GODOT=/path/to/godot tools/run_tests.sh
 ```
 
-The tests cover obstacle actions, rooftop gaps, touch controls, endurance, and restart behaviour.
+The suite runs headless and covers:
+
+- every obstacle at four speeds, right move and wrong move, and the widest gaps
+- fairness: bots with human timing error over many seeds; a perfect player must survive and be able to catch **every** fish
+- a monkey that mashes random input in every state and checks invariants
+- save files: old versions, corrupted data, lost file
+- real touch events through the real UI, with a simulated camera cut-out
+
+`tools/run_tests.sh quick` is a shorter pass.
 
 ### Build the Android APK
 
@@ -100,30 +113,25 @@ For Android export setup and the complete build configuration, see the [Android 
 ## 📁 Project Structure
 
 ```text
-project.godot, export_presets.cfg   Godot project and Android export preset
-scenes/main.tscn                    Main game scene
-scripts/game.gd                     Game states, physics, level generation, and input
-scripts/cat2d.gd                    Procedurally drawn and animated cat
-scripts/rooftop.gd                  Rooftops, obstacles, and gaps
-scripts/backdrop.gd                 Parallax city backgrounds
-scripts/ink.gd                      Hand-drawn drawing helpers
-scripts/hud.gd                      Heads-up display
-scripts/title_logo.gd               Home-screen title and best-score sign
-scripts/fish.gd, dust.gd, sfx.gd    Collectibles, dust effects, and synthesised audio
-assets/fonts/                       Teko Bold font and its licence
-icon.png, icons/                    Game icon and Android launcher icons
-tools/                              Development utilities and automated tests
-docs/art-reference.png              Visual reference, not exported with the game
+scripts/game.gd          Rules, physics, level stream, input, camera
+scripts/rooftop.gd       One building: layout, fairness spacing, fish placement
+scripts/prop.gd          Obstacles and the charpai
+scripts/cat2d.gd         Cat animation and drawing
+scripts/backdrop.gd      Parallax layers          scripts/day.gd    Day-to-night colours
+scripts/fx.gd            Dust, debris, popups     scripts/glow.gd   Night lights
+scripts/hud.gd, menu.gd  In-run HUD, home, pause, results
+scripts/save.gd          Progress on disk         scripts/missions.gd  Goals
+scripts/sfx.gd           Sound                    tools/make_audio.py  Renders all audio
+assets/art/              Painted sprites (docs/ART.md)
+tests/harness.gd         Autopilot and all tests (never exported)
 ```
 
 ---
 
 ## ⚠️ Known Limitations
 
-- This is an early debug release, not a Play Store-ready production build.
-- The game has not been tested across a wide range of physical Android devices.
-- The sound setting resets when the game is relaunched.
-- Artwork is procedurally drawn and inspired by the reference style.
+- This is a debug build. A Play Store release still needs a release signing key and an AAB.
+- Tested by automation and on a desktop renderer, not yet across many physical phones.
 
 ---
 
@@ -155,7 +163,7 @@ Third-party material retains its own licence and is **not** covered by the MIT L
 |-------|---------|---------|
 | Teko font | SIL Open Font License 1.1 | [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt) |
 | Quaternius cat model | CC0 (used in the earlier 3D prototype) | [`assets/cat/CREDITS.md`](assets/cat/CREDITS.md) |
-| `docs/art-reference.png` | Visual reference only, not included in the game | — |
+| `assets/art` | Derived from `docs/art-reference.png` | [`docs/ART.md`](docs/ART.md) |
 
 ---
 
