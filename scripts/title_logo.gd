@@ -20,10 +20,10 @@ func _ready() -> void:
 
 func _draw() -> void:
 	_rng.seed = 7  # same "hand" every frame: no shimmering outline
-	var fs := int(clampf(size.x * 0.13, 96.0, 168.0))
+	var fs := int(clampf(size.x * 0.222, 96.0, 184.0))
 	var text := "BLACKTAIL"
 	var tw := FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var base := Vector2((size.x - tw) * 0.5, size.y * 0.06 + fs * 0.95)
+	var base := Vector2((size.x - tw) * 0.5, size.y * 0.05 + fs * 0.95)
 	# Offset print shadow, then a rough ink outline built from jittered strokes.
 	draw_string(FONT, base + Vector2(7, 8), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, TERRACOTTA)
 	for i in 6:

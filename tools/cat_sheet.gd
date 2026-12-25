@@ -17,7 +17,7 @@ func _init() -> void:
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(vp)
 	var bg := ColorRect.new()
-	bg.color = Color(0.86, 0.72, 0.52)
+	bg.color = Color(0.80, 0.66, 0.46)
 	bg.size = Vector2(CELL)
 	vp.add_child(bg)
 	var ground := ColorRect.new()

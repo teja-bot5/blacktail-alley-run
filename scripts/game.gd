@@ -1,49 +1,54 @@
+class_name Game
 extends Node2D
-## BLACKTAIL: ALLEY RUN — 2D side-scrolling rooftop runner.
-## User args (after `--`):
-##   --demo                     autopilot, auto-restart (for capturing video)
-##   --test=SECONDS             endurance test: autopilot run, forced death, restart
-##   --scenario=KIND:none|act   single-obstacle test (KIND = Rooftop kind, "gap" or "touch")
-##   --speed=PX                 fixed run speed for scenarios
+## BLACKTAIL: ALLEY RUN. Rooftop runner: rules, level stream, input, camera.
+## Drawing lives in the other scripts. Autopilot and tests: tests/harness.gd.
 
 const GRAVITY := 2900.0
 const JUMP_V := 1010.0         # fixed arc: same height every jump (predictable)
+const FLIP_V := 860.0          # second jump, in the air
+const BOUNCE_V := 1380.0       # charpai
 const ANTIC := 0.06            # anticipation crouch before takeoff
 const COYOTE := 0.1
 const BUFFER := 0.14
+const FLIP_WAIT := 0.07        # a touch in the air waits this long to prove it is not a swipe
 const SLIDE_TIME := 0.62
 const STAND_H := 62.0
 const SLIDE_H := 34.0
 const CAT_W := 56.0            # torso width; legs/tail are forgiven
 const FORGIVE := 6.0           # obstacle hitboxes shrink by this much
 const FOOT := 20.0             # half foot width for ledge support
+const LEDGE := 26.0            # clip the lip by less than this and the cat scrambles up
 const SPEED0 := 430.0
-const SPEED_MAX := 720.0
+const SPEED_MAX := 780.0      # reached after 70 s ...
+const SPEED_TOP := 920.0      # ... then a slow climb for experts
 const LAUNCH := 0.6            # seconds to accelerate from a sit to full run
 const CAT_SCREEN_X := 330.0
-const PX_PER_M := 239.0
-const SAVE := "user://save.cfg"
+const PX_PER_M := 100.0
+const HIT_STOP := 0.07
+const ZOOM_TIME := 5.0
+const ZOOM_BOOST := 1.3
+const CATCH := 58.0            # fish are generous: near enough counts
+const CHAIN_STEPS := [0, 4, 9, 15, 22]  # clean moves needed for x1..x5
+const DEATH_TIME := 0.95
 
-var state := "title"
+var state := "title"           # title, run, paused, dying, over
 var rng := RandomNumberGenerator.new()
 var buildings: Array[Rooftop] = []
 var fish_nodes: Array[Fish] = []
 var next_x := -400.0
 var next_top := 500.0
 
+var save := Save.new()
+var missions: Missions
 var cat: Cat2D
-var dust: Dust
+var shadow: CatShadow
+var fx: Fx
 var sfx: Sfx
-var sound_btn: Button
 var cam: Camera2D
 var world: Node2D
 var hud: Hud
-var overlay: Control
-var shade: ColorRect
-var logo: TitleLogo
-var title_lbl: Label
-var sub_lbl: Label
-var play_btn: Button
+var menu: Menu
+var harness: Node
 
 var speed := 0.0
 var x := 0.0
@@ -54,147 +59,186 @@ var coyote := 0.0
 var buffer := 0.0
 var antic := -1.0
 var slide_t := 0.0
+var slide_x := 0.0
+var flips_left := 1
+var flip_wait := -1.0
+var spin := 0.0
 var invuln := 0.0
 var hearts := 3
 var fish := 0
+var points := 0
+var chain := 0
+var meter := 0.0
+var meter_need := 40.0
+var zoom_t := 0.0
+var magnet_t := 0.0            # outlasts zoomies, so the last arc is never lost
+var freeze := 0.0
+var stagger := 0.0
 var run_time := 0.0
 var launch_t := LAUNCH
-var best := 0
 var death := ""
+var run := {}                  # stats missions look at
+var stats := {}                # lifetime counters for tests
+
+var fixed_speed := 0.0
+var custom_level: Callable     # tests can lay out their own roofs
+
+var _layers := {}              # kind -> [left Backdrop, right Backdrop]
+var _mats := {}
+var _world_mat: ShaderMaterial
+var _prop_mat: ShaderMaterial
+var _decor_mat: ShaderMaterial
+var _sky: ShaderMaterial
+var _vig: ShaderMaterial
+var _day := {}
+var _cloud_t := 0.0
+var _intro := 0.0              # 0 = home framing, 1 = run framing
+var _zoom := 1.0
+var _cam_y := 360.0
 var _shake := 0.0
 var _dip := 0.0
-var _last_building: Rooftop
+var _flash := 0.0
+var _die_t := 0.0
+var _streak := 0
+var _streak_t := 0.0
+var _last_roof: Rooftop
+var _flagged := false
 var _touch_id := -1
+var _held_back := false
 var _touch_start := Vector2.ZERO
-
-var autopilot := false
-var demo := false
-var test_seconds := 0.0
-var scenario := ""
-var fixed_speed := 0.0
-var stats := {"jumps": 0, "slides": 0, "gaps": 0, "hits": 0, "deaths": 0, "restarts": 0, "fish": 0, "nan": false}
 
 
 func _ready() -> void:
-	for a in OS.get_cmdline_user_args():
-		if a == "--demo":
-			demo = true
-			autopilot = true
-		elif a.begins_with("--test="):
-			test_seconds = float(a.get_slice("=", 1))
-			autopilot = true
-		elif a.begins_with("--scenario="):
-			scenario = a.get_slice("=", 1)
-		elif a.begins_with("--speed="):
-			fixed_speed = float(a.get_slice("=", 1))
-	var cfg := ConfigFile.new()
-	if cfg.load(SAVE) == OK:
-		best = cfg.get_value("score", "best", 0)
+	_zero_stats()
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty() and ResourceLoader.exists("res://tests/harness.gd"):
+		harness = load("res://tests/harness.gd").new()
+		save.ephemeral = true
+		harness.setup(self, args)
+	save.load_file()
+	missions = Missions.new(save)
 	process_mode = Node.PROCESS_MODE_ALWAYS  # input must reach us while paused
-	_build_parallax()
+	_build_scene()
+	_build_ui()
+	sfx.set_level(save.sound)
+	_fit_safe_area()
+	get_viewport().size_changed.connect(_fit_safe_area)
+	go_home()
+	if harness:
+		add_child(harness)
+
+
+func _zero_stats() -> void:
+	stats = {"jumps": 0, "slides": 0, "flips": 0, "gaps": 0, "hits": 0, "deaths": 0, "restarts": 0, "fish": 0, "zoomies": 0, "smash": 0, "bounce": 0, "close": 0, "milk": 0, "nan": false}
+
+
+func _build_scene() -> void:
+	var back := CanvasLayer.new()
+	back.layer = -10
+	add_child(back)
+	var sky := ColorRect.new()
+	sky.set_anchors_preset(Control.PRESET_FULL_RECT)
+	sky.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sky = ShaderMaterial.new()
+	_sky.shader = preload("res://scripts/sky.gdshader")
+	sky.material = _sky
+	back.add_child(sky)
+	for kind in ["clouds", "far", "mid", "near", "wires"]:
+		_add_layer(kind)
+	_world_mat = Day.material(0.0, 0.0)
+	_prop_mat = Day.material(0.0, 0.0)
+	_decor_mat = Day.material(0.10, 0.0)
 	world = Node2D.new()
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(world)
+	shadow = CatShadow.new()
+	add_child(shadow)
+	fx = Fx.new()
+	fx.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(fx)
 	cat = Cat2D.new()
 	cat.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(cat)
 	sfx = Sfx.new()
 	add_child(sfx)
 	cat.footfall.connect(func(p: Vector2):
-		dust.puff(p, 1, 0.6)
-		sfx.play("step", -8.0, 0.12))
-	add_child(cat)
-	dust = Dust.new()
-	dust.process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(dust)
+		fx.puff(p, 1, 0.6)
+		sfx.play("step", -13.0, 0.12))
+	_add_layer("front")
 	cam = Camera2D.new()
 	add_child(cam)
-	_build_ui()
-	_reset()
-	if autopilot or (scenario != "" and not scenario.begins_with("touch")):
-		_start()
 
 
-func _build_parallax() -> void:
-	for spec in [["sky", 0.0], ["clouds", 0.04], ["far", 0.1], ["mid", 0.3], ["near", 0.55], ["wires", 0.8]]:
-		var p := Parallax2D.new()
-		p.scroll_scale = Vector2(spec[1], 1)
-		if spec[0] != "sky":
-			p.repeat_size = Vector2(Backdrop.TW, 0)
-			p.repeat_times = 2
-		if spec[0] == "clouds":
-			p.autoscroll = Vector2(-9, 0)  # gentle ambient drift, also on the home screen
-		p.add_child(Backdrop.new(spec[0]))
-		add_child(p)
+func _add_layer(kind: String) -> void:
+	var spec: Array = Backdrop.LAYERS[kind]
+	var m := Day.material(spec[1], 0.0)
+	_mats[kind] = m
+	var pair := []
+	for i in 2:
+		var b := Backdrop.new(kind)
+		b.material = m
+		add_child(b)
+		pair.append(b)
+	_layers[kind] = pair
 
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(layer)
+	var v := ColorRect.new()
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vig = ShaderMaterial.new()
+	_vig.shader = preload("res://scripts/vignette.gdshader")
+	v.material = _vig
+	layer.add_child(v)
 	hud = Hud.new()
 	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(hud)
-	overlay = Control.new()
-	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(overlay)
-	shade = ColorRect.new()
-	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	overlay.add_child(shade)
-	title_lbl = _label(overlay, 120, Color(1, 0.74, 0.15), -170)
-	sub_lbl = _label(overlay, 34, Color(1, 0.97, 0.9), -40)
-	logo = TitleLogo.new()
-	logo.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay.add_child(logo)
-	play_btn = Button.new()
-	play_btn.add_theme_font_override("font", TitleLogo.FONT)
-	play_btn.add_theme_font_size_override("font_size", 64)
-	play_btn.add_theme_color_override("font_color", Ink.LINE)
-	play_btn.add_theme_color_override("font_hover_color", Ink.LINE)
-	play_btn.add_theme_color_override("font_pressed_color", Ink.LINE)
-	for st in ["normal", "hover", "pressed", "focus"]:
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(1, 0.74, 0.15) if st != "pressed" else Color(0.92, 0.6, 0.1)
-		sb.border_color = Ink.LINE
-		sb.set_border_width_all(6)
-		sb.set_corner_radius_all(18)
-		sb.content_margin_left = 54
-		sb.content_margin_right = 54
-		sb.content_margin_top = 10
-		sb.content_margin_bottom = 10
-		sb.shadow_color = Color(0, 0, 0, 0.35)
-		sb.shadow_size = 6
-		sb.shadow_offset = Vector2(4, 6)
-		play_btn.add_theme_stylebox_override(st, sb)
-	play_btn.focus_mode = Control.FOCUS_NONE
-	play_btn.pressed.connect(_on_play)
-	play_btn.draw.connect(_draw_play_tail)
-	overlay.add_child(play_btn)
-	sound_btn = Button.new()
-	sound_btn.text = "SOUND: ON"
-	sound_btn.add_theme_font_size_override("font_size", 28)
-	sound_btn.focus_mode = Control.FOCUS_NONE
-	sound_btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	sound_btn.position += Vector2(-250, 24)
-	sound_btn.pressed.connect(func(): sound_btn.text = "SOUND: " + sfx.cycle_level())
-	overlay.add_child(sound_btn)
+	menu = Menu.new(save, missions)
+	layer.add_child(menu)
+	menu.play.connect(_on_play)
+	menu.home.connect(func():
+		sfx.play("tap")
+		go_home())
+	menu.sound.connect(func():
+		save.sound = sfx.cycle_level()
+		save.store()
+		sfx.play("tap")
+		menu.refresh())
+	menu.collar.connect(func(i: int):
+		var r := save.pick_collar(i)
+		sfx.play({"worn": "tap", "bought": "mission", "short": "hit"}[r], -6.0)
+		cat.collar = Save.COLLARS[save.collar][2]
+		menu.refresh())
 
 
-func _label(parent: Control, size_px: int, col: Color, dy: float) -> Label:
-	var l := Label.new()
-	l.add_theme_font_size_override("font_size", size_px)
-	l.add_theme_color_override("font_color", col)
-	l.add_theme_color_override("font_outline_color", Ink.LINE)
-	l.add_theme_constant_override("outline_size", maxi(10, size_px / 5))
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.set_anchors_preset(Control.PRESET_FULL_RECT)
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.position.y = dy
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	parent.add_child(l)
-	return l
+## Keep the HUD and buttons out from under camera cut-outs.
+func _fit_safe_area() -> void:
+	var win := Vector2(DisplayServer.window_get_size())
+	var safe := DisplayServer.get_display_safe_area()
+	if win.x <= 0.0 or safe.size.x <= 0 or not OS.has_feature("mobile"):
+		return
+	set_insets(maxf(safe.position.x, 0.0) / win.x, maxf(win.x - safe.end.x, 0.0) / win.x)
+
+
+func set_insets(left: float, right: float) -> void:
+	var vw := get_viewport_rect().size.x
+	for c: Control in [hud, menu]:
+		c.offset_left = clampf(left, 0.0, 0.12) * vw
+		c.offset_right = -clampf(right, 0.0, 0.12) * vw
+
+
+# ---------------- Run lifecycle ----------------
+
+func go_home() -> void:
+	get_tree().paused = false
+	state = "title"
+	_reset()
+	_intro = 0.0
+	_show()
 
 
 func _reset() -> void:
@@ -205,139 +249,176 @@ func _reset() -> void:
 			f.queue_free()
 	buildings.clear()
 	fish_nodes.clear()
-	rng.seed = 2026 if (autopilot or test_seconds > 0.0) else randi()
-	next_x = -400.0
+	fx.clear()
+	hud.reset()
+	if harness == null:
+		rng.seed = randi()
+	next_x = -900.0
 	next_top = 500.0
 	speed = 0.0
 	x = 0.0
 	y = next_top
 	vy = 0.0
 	grounded = true
+	coyote = 0.0
+	buffer = 0.0
 	antic = -1.0
 	slide_t = 0.0
+	flips_left = 1
+	flip_wait = -1.0
+	spin = 0.0
 	invuln = 0.0
 	hearts = 3
 	fish = 0
+	points = 0
+	chain = 0
+	meter = 0.0
+	meter_need = 40.0
+	zoom_t = 0.0
+	magnet_t = 0.0
+	freeze = 0.0
+	stagger = 0.0
 	run_time = 0.0
-	_last_building = null
-	if scenario != "" and not scenario.begins_with("touch"):
-		_build_scenario()
+	_die_t = 0.0
+	_streak = 0
+	_cam_y = 360.0
+	_zoom = 1.0
+	_flagged = false
+	_last_roof = null
+	_touch_id = -1
+	_held_back = false
+	run = {"m": 0, "fish": 0, "flips": 0, "close": 0, "bounce": 0, "zoomies": 0, "slid": 0, "combo": 1, "smash": 0, "scare": 0, "clean": 0}
+	cat.collar = Save.COLLARS[save.collar][2]
+	cat.rotation = 0.0
+	if custom_level.is_valid():
+		custom_level.call()
 	else:
 		_spawn()
-	_update_view(1.0)
-	_show_overlay()
+	_update_view(0.0)
 
 
 func _on_play() -> void:
 	if state == "paused":
-		_toggle_pause()
-	else:
-		_start()
+		toggle_pause()
+	elif state in ["title", "over"]:
+		sfx.play("tap")
+		start()
 
 
-func _start() -> void:
-	# From the home screen the cat stands up out of its sit; restarts are instant.
-	launch_t = 0.0 if state == "title" else LAUNCH
+func start() -> void:
+	# From home the cat stands up out of its sit; restarts are instant.
+	launch_t = 0.0 if state == "title" else LAUNCH * 0.5
 	if state == "over":
 		stats.restarts += 1
 		_reset()
+		_intro = 1.0
 	state = "run"
 	get_tree().paused = false
-	_show_overlay()
+	_show()
 
 
-func _show_overlay() -> void:
-	overlay.visible = state != "run"
-	hud.show_controls = state == "run"
-	hud.visible = state != "title"
-	shade.color = Color(0.12, 0.06, 0.03, 0.12 if state == "title" else 0.5)
-	logo.visible = state == "title"
-	title_lbl.visible = state != "title"
-	sub_lbl.visible = state != "title"
-	logo.best = best
-	logo.queue_redraw()
-	match state:
-		"title":
-			play_btn.text = "PLAY"
-		"paused":
-			title_lbl.text = "PAUSED"
-			sub_lbl.text = ""
-			play_btn.text = "RESUME"
-		"over":
-			title_lbl.text = death
-			sub_lbl.text = "Fish %d   ·   Distance %dm\nScore %d   ·   Best %d" % [fish, _distance(), _score(), best]
-			play_btn.text = "RUN AGAIN"
-	play_btn.reset_size()
-	var vs := get_viewport_rect().size
-	play_btn.position = Vector2((vs.x - play_btn.size.x) * 0.5, vs.y * 0.5 + (150.0 if state == "title" else 120.0))
+func toggle_pause() -> void:
+	if state == "run":
+		state = "paused"
+	elif state == "paused":
+		state = "run"
+	get_tree().paused = state == "paused"
+	_show()
 
 
-## Small curled cat tail hooked over the button's right edge (purely decorative).
-func _draw_play_tail() -> void:
-	var r := Rect2(Vector2.ZERO, play_btn.size)
-	var o := Vector2(r.end.x - 16, r.end.y - 10)
-	var p := PackedVector2Array()
-	for i in 12:
-		var t := i / 11.0
-		var a := lerpf(0.4, -2.9, t)
-		p.append(o + Vector2(12, -18) + Vector2(cos(a), sin(a)) * lerpf(18.0, 9.0, t))
-	play_btn.draw_polyline(p, Ink.LINE, 9.0, true)
-	play_btn.draw_polyline(p, Color(0.05, 0.048, 0.055), 5.0, true)
+func _notification(what: int) -> void:
+	# A call or the home button mid-run must not cost the player a life.
+	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT] and state == "run" and harness == null:
+		toggle_pause()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if state in ["run", "paused"]:
+			toggle_pause()
+		elif state == "over":
+			go_home()
+		elif state == "title":
+			get_tree().quit()
 
 
-func _distance() -> int:
+func _show(card := {}) -> void:
+	hud.visible = state in ["run", "dying"]
+	menu.show_mode(state, card)
+
+
+func metres() -> int:
 	return int(maxf(x, 0.0) / PX_PER_M)
 
 
-func _score() -> int:
-	return _distance() + fish * 10
+func score() -> int:
+	return metres() + points
+
+
+func chain_mult() -> int:
+	var m := 1
+	for i in CHAIN_STEPS.size():
+		if chain >= CHAIN_STEPS[i]:
+			m = i + 1
+	return m
+
+
+func mult() -> int:
+	return chain_mult() + missions.base_mult() - 1
 
 
 # ---------------- Level ----------------
 
 func _spawn() -> void:
-	var view_right := x + 2400.0
-	while next_x < view_right:
+	var sp := maxf(base_speed(), SPEED0)
+	while next_x < x + 2800.0:
 		var first := buildings.is_empty()
-		var sp := maxf(speed, SPEED0)
-		var w := (6000.0 if scenario == "touch" else 1500.0) if first else rng.randf_range(700.0, 1250.0) + sp * 0.5
+		var hard := clampf((sp - SPEED0) / (SPEED_MAX - SPEED0), 0.0, 1.0)
+		var w := 1900.0 if first else rng.randf_range(700.0, 1250.0) + sp * (0.5 + 1.2 * hard)
+		if not first and rng.randf() < 0.3:
+			w += sp * 1.8  # long roofs make room for a charpai
 		var top := next_top
-		# Gap sized to the jump distance at the speed the cat will have here.
-		var reach := (sp + 60.0) * 2.0 * JUMP_V / GRAVITY
-		var gap := rng.randf_range(0.3, 0.55) * reach
+		# Gap sized to one plain jump at the speed the cat will have here; the
+		# air flip is always a spare, never required.
+		var reach := (sp + 40.0) * 2.0 * JUMP_V / GRAVITY
+		var gap := rng.randf_range(0.3, lerpf(0.52, 0.62, clampf((sp - SPEED0) / 350.0, 0.0, 1.0))) * reach
 		next_top = clampf(top + rng.randf_range(-60.0, 50.0), 430.0, 540.0)
-		_add_building(next_x, top, w, gap, not first, sp + 60.0)
+		add_building(next_x, top, w, gap, not first, sp + 40.0)
 		next_x += w + gap
 	while buildings.size() > 2 and buildings[0].position.x + buildings[0].w < x - 900.0:
 		buildings.pop_front().queue_free()
 
 
-func _add_building(bx: float, top: float, w: float, gap: float, obstacles: bool, sp: float) -> Rooftop:
+func add_building(bx: float, top: float, w: float, gap: float, obstacles: bool, sp: float) -> Rooftop:
 	var b := Rooftop.new()
 	b.position = Vector2(bx, top)
 	b.gap_after = gap
+	b.material = _world_mat
 	world.add_child(b)
-	b.setup(w, rng.randi(), obstacles, sp)
+	b.setup(w, rng.randi(), obstacles, sp, _prop_mat, hearts < 3 and rng.randf() < lerpf(0.32, 0.14, clampf(run_time / 150.0, 0.0, 1.0)), _decor_mat)
 	buildings.append(b)
 	for s in b.fish_spots:
 		_add_fish(b.position + s)
+	for s in b.milk_spots:
+		_add_fish(b.position + s, true)
 	if gap > 0.0:
-		var a := Vector2(bx + w - 10, top - 50)
-		var c := Vector2(bx + w + gap + 10, next_top - 50)
+		# Real jump curve, leaving a stride before the ledge.
+		var x0 := bx + w - sp * 0.04 - 10.0
 		for i in 5:
-			var t := (i + 0.5) / 5.0
-			_add_fish(a.lerp(c, t) + Vector2(0, -sin(t * PI) * 110.0))
+			var t := 0.10 + i * 0.125
+			var p := Vector2(x0 + sp * t, top - Rooftop.MID - (JUMP_V * t - 0.5 * GRAVITY * t * t))
+			if p.x > bx + w + gap and p.y > next_top - 60.0:
+				break
+			_add_fish(p)
 	return b
 
 
-func _add_fish(p: Vector2) -> void:
+func _add_fish(p: Vector2, milk := false) -> void:
 	var f := Fish.new()
 	f.position = p
+	f.milk = milk
 	world.add_child(f)
 	fish_nodes.append(f)
 
 
-func _building_at(px: float) -> Rooftop:
+func building_at(px: float) -> Rooftop:
 	for b in buildings:
 		if px >= b.position.x - FOOT and px <= b.position.x + b.w + FOOT:
 			return b
@@ -351,88 +432,147 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k: int = event.keycode
 		if k in [KEY_UP, KEY_W, KEY_SPACE]:
 			if state == "run":
-				_jump()
-			elif state != "paused":
-				_start()
+				jump()
+			else:
+				_on_play()
 		elif k in [KEY_DOWN, KEY_S]:
-			_slide()
+			slide()
 		elif k in [KEY_P, KEY_ESCAPE]:
-			_toggle_pause()
-		elif k == KEY_ENTER and state != "run":
+			toggle_pause()
+		elif k == KEY_ENTER:
 			_on_play()
 	elif event is InputEventScreenTouch and state == "run":
 		if event.pressed:
-			if hud.pause_rect().has_point(event.position):
-				_toggle_pause()
-			elif event.position.distance_to(hud.slide_center()) < Hud.BTN_R * 1.25:
-				_slide()
-			elif event.position.distance_to(hud.jump_center()) < Hud.BTN_R * 1.25:
-				_jump()
-			else:  # anywhere else: tap = jump, swipe down = slide (decided on drag)
+			var at: Vector2 = event.position - hud.global_position
+			if hud.pause_rect().grow(14).has_point(at):
+				toggle_pause()
+			elif at.distance_to(hud.slide_center()) < Hud.BTN_R * 1.25:
+				slide()
+			elif at.distance_to(hud.jump_center()) < Hud.BTN_R * 1.25:
+				jump()
+			else:  # anywhere else: tap = jump, swipe down = slide
 				_touch_id = event.index
+				_held_back = false
 				_touch_start = event.position
-				_jump()
+				if grounded or coyote > 0.0:
+					jump()
+				else:
+					flip_wait = FLIP_WAIT
 		elif event.index == _touch_id:
 			_touch_id = -1
+			if flip_wait >= 0.0 or _held_back:  # it was a tap after all
+				flip_wait = -1.0
+				_held_back = false
+				jump()
 	elif event is InputEventScreenDrag and event.index == _touch_id and state == "run":
-		if event.position.y - _touch_start.y > 50.0:
+		var move: Vector2 = event.position - _touch_start
+		if move.y > 34.0:
 			_touch_id = -1
-			if antic >= 0.0:  # the tap queued a jump: it was really a swipe down
-				antic = -1.0
+			flip_wait = -1.0
+			_held_back = false
+			slide()  # also cancels the jump the touch queued
+		elif move.y > 8.0 and move.y > absf(move.x) and grounded and (antic >= 0.0 or buffer > 0.0):
+			# The finger is heading down: hold the jump until we know it is a swipe.
+			antic = -1.0
 			buffer = 0.0
-			_slide()
+			_held_back = true
 
 
-func _jump() -> void:
-	if state == "run":
+func jump() -> void:
+	if state != "run":
+		return
+	hud.press_jump = 1.0
+	if not grounded and coyote <= 0.0 and flips_left > 0 and not _about_to_land():
+		_flip()
+	else:
 		buffer = BUFFER
 
 
-func _slide() -> void:
+## Tapping just before touchdown means "jump again", not "flip".
+func _about_to_land() -> bool:
+	if vy <= 0.0:
+		return false
+	var b := building_at(x)
+	return b != null and (b.position.y - y) / vy < 0.09
+
+
+func _flip() -> void:
+	flips_left -= 1
+	vy = -FLIP_V
+	spin = TAU
+	slide_t = 0.0
+	stats.flips += 1
+	run.flips += 1
+	fx.sparkle(Vector2(x, y - 20), Color(1, 0.97, 0.86), 7)
+	sfx.play("flip", -4.0, 0.05)
+
+
+func slide() -> void:
 	if state != "run":
 		return
+	hud.press_slide = 1.0
 	if slide_t <= 0.0:
 		stats.slides += 1
+		slide_x = x
+		sfx.play("slide", -9.0, 0.06)
 	slide_t = SLIDE_TIME
 	buffer = 0.0
 	antic = -1.0
+	spin = 0.0
 	if not grounded:
-		vy = maxf(vy, 900.0)  # dive down into the slide
-
-
-func _toggle_pause() -> void:
-	if state == "run":
-		state = "paused"
-	elif state == "paused":
-		state = "run"
-	get_tree().paused = state == "paused"
-	_show_overlay()
+		vy = maxf(vy, 1150.0)  # dive down into the slide
 
 
 # ---------------- Simulation ----------------
 
+func base_speed() -> float:
+	if fixed_speed > 0.0:
+		return fixed_speed
+	var v := SPEED0 + run_time * 5.0
+	return v if v < SPEED_MAX else minf(SPEED_MAX + (v - SPEED_MAX) * 0.25, SPEED_TOP)
+
+
 func _physics_process(dt: float) -> void:
-	if test_seconds > 0.0:
-		_test_step(dt)
-	if scenario != "":
-		_scenario_step(dt)
-	if state != "run":
-		_update_view(dt)
+	if harness:
+		harness.step(dt)
+	if freeze > 0.0 and state in ["run", "dying"]:
+		freeze -= dt
+		cat.frozen = freeze > 0.0
 		return
+	if state == "dying":
+		_dying(dt)
+	elif state == "run":
+		_simulate(dt)
+	_update_view(dt)
+
+
+func _simulate(dt: float) -> void:
 	run_time += dt
 	launch_t += dt
-	var target := fixed_speed if fixed_speed > 0.0 else minf(SPEED0 + run_time * 7.0, SPEED_MAX)
-	speed = target * smoothstep(0.0, LAUNCH, launch_t)
-	if autopilot:
-		_autopilot()
+	stagger = move_toward(stagger, 0.0, dt * 2.2)
+	magnet_t = maxf(magnet_t - dt, 0.0)
+	if zoom_t > 0.0:
+		zoom_t = maxf(zoom_t - dt, 0.0)
+		if zoom_t == 0.0:
+			invuln = 1.2
+	var boost := lerpf(1.0, ZOOM_BOOST, clampf(minf(ZOOM_TIME - zoom_t, zoom_t) * 3.0, 0.0, 1.0)) if zoom_t > 0.0 else 1.0
+	speed = base_speed() * smoothstep(0.0, LAUNCH, launch_t) * boost * (1.0 - 0.3 * stagger)
 	x += speed * dt
-	if scenario == "" or scenario.begins_with("touch"):
+	if not custom_level.is_valid():
 		_spawn()
 	buffer = maxf(buffer - dt, 0.0)
 	coyote = maxf(coyote - dt, 0.0)
 	invuln = maxf(invuln - dt, 0.0)
+	if flip_wait >= 0.0:
+		flip_wait -= dt
+		if flip_wait < 0.0:
+			jump()
+	if spin > 0.0:
+		spin = maxf(spin - TAU * dt / 0.42, 0.0)
 
-	var b := _building_at(x)
+	var b := building_at(x)
+	if zoom_t > 0.0 and grounded and b != null and b.position.x + b.w - x < speed * 0.09 + 8.0:
+		buffer = maxf(buffer, 0.02)  # zoomies never throw the cat off a roof
 	if buffer > 0.0 and antic < 0.0 and (grounded or coyote > 0.0) and launch_t > LAUNCH * 0.5:
 		antic = 0.0 if grounded else ANTIC  # no crouch when leaving a ledge late
 		buffer = 0.0
@@ -441,11 +581,9 @@ func _physics_process(dt: float) -> void:
 		antic += dt
 		if antic >= ANTIC:
 			antic = -1.0
-			vy = -JUMP_V
-			grounded = false
-			coyote = 0.0
+			_leave_ground(-JUMP_V)
 			stats.jumps += 1
-			sfx.play("jump", -6.0, 0.08)
+			sfx.play("jump", -7.0, 0.07)
 	if grounded:
 		if b == null:
 			grounded = false
@@ -454,32 +592,75 @@ func _physics_process(dt: float) -> void:
 			y = b.position.y
 			if slide_t > 0.0:
 				slide_t = maxf(slide_t - dt, 0.0)
-				if fmod(slide_t, 0.08) < dt:
-					dust.puff(Vector2(x - 20, y), 1, 0.7)
+				if fmod(slide_t, 0.05) < dt:
+					fx.puff(Vector2(x - 24, y), 1, 0.9)
+			_try_pads(b)
 	if not grounded:
 		vy += GRAVITY * dt
 		var ny := y + vy * dt
-		if b != null and vy >= 0.0 and y <= b.position.y + 2.0 and ny >= b.position.y:
-			y = b.position.y
-			grounded = true
-			dust.puff(Vector2(x, y), 6, clampf(vy / 900.0, 0.6, 1.3))
-			_dip = clampf(vy / 1200.0, 0.3, 1.0) * 5.0
-			sfx.play("land", -4.0, 0.1)
-			vy = 0.0
-			if _last_building != null and b != _last_building:
-				stats.gaps += 1
-		elif b != null and ny > b.position.y + 14.0 and y > b.position.y + 14.0:
-			_die("SPLAT!")  # ran into the side of a taller building
-			return
+		if b != null and vy >= 0.0 and ny >= b.position.y:
+			if y <= b.position.y + LEDGE:
+				_touch_down(b)
+			else:
+				_die("SPLAT!")  # ran into the side of a taller building
+				return
 		else:
 			y = ny
-		if y > 900.0:
-			_die("YOU FELL!")
+		if y > 860.0:
+			_die("MISSED IT!")
 			return
 	if grounded and b != null:
-		_last_building = b
+		if _last_roof != null and b != _last_roof:
+			stats.gaps += 1
+		_last_roof = b
+	run.m = metres()
+	run.clean = int(run.m - run.get("hit_at", 0))
 	_collide()
-	_update_view(dt)
+	if state != "run":
+		return
+	_scare_birds()
+	_best_flag()
+	for done in missions.check(run):
+		hud.toast(done)
+		sfx.play("mission", -5.0)
+	if not save.taught:
+		_teach()
+
+
+func _leave_ground(v: float) -> void:
+	vy = v
+	grounded = false
+	coyote = 0.0
+	flips_left = 1
+
+
+func _touch_down(b: Rooftop) -> void:
+	var f := clampf(vy / 1000.0, 0.5, 1.3)
+	y = b.position.y
+	grounded = true
+	flips_left = 1
+	spin = 0.0
+	fx.thud(Vector2(x, y), f)
+	_dip = f * 6.0
+	sfx.play("land", -8.0 + 3.0 * f, 0.08)
+	vy = 0.0
+
+
+func _try_pads(b: Rooftop) -> void:
+	for p in b.pads:
+		if x > b.position.x + p.x + 8.0 and x < b.position.x + p.x + Rooftop.PAD.x:
+			y = b.position.y - Rooftop.PAD.y
+			antic = -1.0
+			buffer = 0.0
+			slide_t = 0.0
+			_leave_ground(-BOUNCE_V)
+			spin = TAU
+			p.node.bounce()
+			stats.bounce += 1
+			run.bounce += 1
+			_skill(25, "BOING!", Color(1.0, 0.80, 0.24))
+			sfx.play("boing", -4.0, 0.04)
+			return
 
 
 func cat_box() -> Rect2:
@@ -489,233 +670,344 @@ func cat_box() -> Rect2:
 
 func _collide() -> void:
 	var box := cat_box()
-	if invuln <= 0.0:
-		for b in buildings:
-			for o in b.obstacles:
-				if not o.hit and box.intersects(Rect2(b.position + o.rect.position, o.rect.size).grow(-FORGIVE)):
-					o.hit = true
-					hearts -= 1
-					stats.hits += 1
-					invuln = 1.2
-					cat.flinch = 1.0
-					_shake = 1.0
-					sfx.play("hit")
-					if hearts <= 0:
-						_die("KNOCKED OUT!")
-						return
-	var centre := box.get_center()
+	for b in buildings:
+		for o in b.obstacles:
+			if o.passed:
+				continue
+			var r := Rect2(b.position + o.rect.position, o.rect.size)
+			if o.hit or box.position.x > r.end.x:
+				o.passed = true
+				if not o.hit:
+					_cleared(o)
+				continue
+			if box.end.x < r.position.x:
+				continue
+			o["near"] = minf(o.get("near", 999.0), _gap(box, r))
+			if not box.intersects(r.grow(-FORGIVE)):
+				continue
+			if zoom_t > 0.0:
+				_smash(o, r)
+			elif invuln <= 0.0:
+				_hurt(o)
+				if state != "run":
+					return
+	_collect(box.get_center())
+
+
+## Vertical daylight between the cat and the obstacle it is passing.
+func _gap(box: Rect2, r: Rect2) -> float:
+	return maxf(r.position.y - box.end.y, box.position.y - r.end.y)
+
+
+func _cleared(o: Dictionary) -> void:
+	if o.act == "slide":
+		run.slid += 1
+	var close := false
+	if o.act == "jump":
+		close = o.get("near", 99.0) < 11.0
+	elif o.act == "slide":
+		close = _world_x(o) - (slide_x + CAT_W * 0.5) < speed * 0.09
+	if close and invuln <= 0.0:
+		stats.close += 1
+		run.close += 1
+		chain += 1
+		_skill(30, "CLOSE!", Color(1.0, 0.97, 0.88))
+		sfx.play("close", -6.0)
+	else:
+		_skill(10)
+
+
+func _world_x(o: Dictionary) -> float:
+	return o.node.global_position.x
+
+
+func _skill(pts: int, word := "", col := Color.WHITE) -> void:
+	var before := mult()
+	chain += 1
+	points += pts * mult()
+	run.combo = maxi(run.combo, chain_mult())
+	if mult() > before:
+		fx.pop(Vector2(x + 30, y - 130), "COMBO x%d" % mult(), Hud.GOLD, 54)
+		sfx.play("fish", -4.0, 0.0, 1.5)
+	elif word != "":
+		fx.pop(Vector2(x + 30, y - 120), word, col, 46)
+
+
+func _smash(o: Dictionary, r: Rect2) -> void:
+	o.hit = true
+	o.passed = true
+	stats.smash += 1
+	run.smash += 1
+	var seen := r
+	if o.act == "slide":  # the hitbox runs up the rope; the debris should not
+		var h: float = Rooftop.KINDS[o.kind].size.y
+		seen = Rect2(r.position.x, r.end.y - h, r.size.x, h)
+	fx.debris(seen, o.node.shards(), speed * 1.1, _last_roof.position.y if _last_roof else y)
+	o.node.smash()
+	_shake = maxf(_shake, 0.8)
+	freeze = 0.035
+	_skill(20, "SMASH!", Color(1.0, 0.80, 0.24))
+	sfx.play("smash", -4.0, 0.08)
+	_buzz(25)
+
+
+func _hurt(o: Dictionary) -> void:
+	o.hit = true
+	hearts -= 1
+	stats.hits += 1
+	run["hit_at"] = metres()
+	chain = 0
+	invuln = 1.3
+	stagger = 1.0
+	freeze = HIT_STOP
+	cat.flinch = 1.0
+	_shake = 1.0
+	_flash = 1.0
+	fx.sparkle(Vector2(x + 24, y - 34), Color(1, 0.95, 0.8), 9)
+	sfx.play("hit", -2.0)
+	_buzz(60)
+	if hearts <= 0:
+		_die("KNOCKED OUT!")
+
+
+func _collect(centre: Vector2) -> void:
+	_streak_t += get_physics_process_delta_time()
 	for f in fish_nodes:
-		if is_instance_valid(f) and not f.collected and f.position.distance_to(centre) < 50.0:
-			f.collected = true
-			fish += 1
-			stats.fish += 1
-			sfx.play("fish", -5.0, 0.05)
+		if not is_instance_valid(f) or f.collected:
+			continue
+		var d := f.position.distance_to(centre)
+		if magnet_t > 0.0 and d < 300.0:
+			f.position = f.position.move_toward(centre, get_physics_process_delta_time() * 1500.0)
+		if d > CATCH:
+			continue
+		f.collected = true
+		if f.milk:
+			hearts = mini(hearts + 1, 3)
+			stats.milk += 1
+			fx.pop(f.position + Vector2(0, -50), "+1 LIFE", Color(1, 0.97, 0.9), 48)
+			fx.sparkle(f.position, Color(1, 1, 1), 10)
+			sfx.play("milk", -3.0)
+			continue
+		_streak = _streak + 1 if _streak_t < 0.6 else 0
+		_streak_t = 0.0
+		fish += 1
+		run.fish = fish
+		stats.fish += 1
+		points += 2 * mult()
+		hud.fly(get_viewport().get_canvas_transform() * f.position - hud.global_position)
+		fx.sparkle(f.position, Color(1.0, 0.84, 0.3), 5)
+		# Each fish in a line rings one step higher (same raga as the music).
+		var step: int = [0, 3, 5, 8, 10, 12][mini(_streak, 5)]
+		sfx.play("fish", -9.0, 0.0, pow(2.0, step / 12.0))
+		if zoom_t <= 0.0:
+			meter += 1.0
+			if meter >= meter_need:
+				_zoomies()
 	fish_nodes = fish_nodes.filter(func(f): return is_instance_valid(f) and f.position.x > x - 900.0)
+
+
+func _zoomies() -> void:
+	meter = 0.0
+	meter_need = minf(meter_need + 15.0, 120.0)
+	zoom_t = ZOOM_TIME
+	magnet_t = ZOOM_TIME + 1.0
+	stats.zoomies += 1
+	run.zoomies += 1
+	_shake = 0.7
+	fx.pop(Vector2(x + 60, y - 150), "ZOOMIES!", Hud.GOLD, 84)
+	sfx.play("zoom", -3.0)
+	_buzz(90)
+
+
+func _scare_birds() -> void:
+	for b in buildings:
+		for f in b.flocks:
+			if is_instance_valid(f) and not f.fled and f.global_position.x - x < Flock.SCARE * speed / 600.0:
+				f.scare()
+				run.scare += 1
+				sfx.play("flap", -10.0, 0.08)
+
+
+func _best_flag() -> void:
+	if not _flagged and save.best_m > 60 and metres() > save.best_m:
+		_flagged = true
+		fx.pop(Vector2(x + 40, y - 150), "NEW BEST DISTANCE", Color(1, 0.97, 0.88), 58)
+		sfx.play("mission", -4.0)
+
+
+## First run only: name each move right when it is needed.
+func _teach() -> void:
+	var h := ""
+	for b in buildings:
+		var edge := b.position.x + b.w - x
+		if edge > 0.0 and edge < speed * 0.9 and b.gap_after > 0.0:
+			h = "TAP TO JUMP"
+		for o in b.obstacles:
+			var d: float = b.position.x + o.x - x
+			if d > 0.0 and d < speed * 1.0:
+				h = {"jump": "TAP TO JUMP", "slide": "SWIPE DOWN TO SLIDE", "stay": "STAY LOW"}[o.act]
+	if not grounded and stats.flips == 0 and h == "":
+		h = "TAP AGAIN IN THE AIR TO FLIP"
+	hud.hint = h
+	if metres() > 170:
+		save.taught = true
+		hud.hint = ""
+		save.store()
+
+
+func _buzz(ms: int) -> void:
+	if harness == null and save.sound < 2:
+		Input.vibrate_handheld(ms)
 
 
 func _die(reason: String) -> void:
 	death = reason
-	state = "over"
+	state = "dying"
+	_die_t = 0.0
 	stats.deaths += 1
 	_shake = 1.0
-	sfx.play("over")
-	if _score() > best:
-		best = _score()
-		var cfg := ConfigFile.new()
-		cfg.set_value("score", "best", best)
-		cfg.save(SAVE)
-	_show_overlay()
-	if demo:
-		get_tree().create_timer(1.2).timeout.connect(_start)
+	_flash = 1.0
+	hud.hint = ""
+	zoom_t = 0.0
+	slide_t = 0.0
+	sfx.play("over", -4.0)
+	if y < 800.0:  # tumble off the screen instead of freezing in place
+		freeze = 0.12
+		vy = -760.0
+		grounded = false
 
+
+func _dying(dt: float) -> void:
+	_die_t += dt
+	speed = move_toward(speed, 0.0, dt * 900.0)
+	x += speed * 0.4 * dt * (-1.0 if death == "SPLAT!" else 1.0)
+	vy += GRAVITY * 0.8 * dt
+	y = minf(y + vy * dt, 1300.0)
+	cat.rotation -= dt * 9.0
+	if _die_t > DEATH_TIME:
+		_finish_run()
+
+
+func _finish_run() -> void:
+	state = "over"
+	var card := {"death": death, "score": score(), "m": metres(), "fish": fish, "combo": run.combo, "new_best": score() > save.best and save.best > 0}
+	save.best = maxi(save.best, score())
+	save.best_m = maxi(save.best_m, metres())
+	save.bank += fish
+	card["set_done"] = missions.settle()
+	save.store()
+	_show(card)
+
+
+# ---------------- View ----------------
 
 func _update_view(dt: float) -> void:
+	var live := state == "run"
 	cat.position = Vector2(x, y)
-	cat.speed = speed if state == "run" else 0.0
+	cat.scale = Vector2.ONE * 1.1
+	cat.speed = speed if live else 0.0
 	cat.vy = vy
 	cat.grounded = grounded
 	cat.sliding = slide_t > 0.0
-	cat.sitting = state == "title" or (state == "run" and launch_t < LAUNCH * 0.35)
+	cat.sitting = state == "title" or (live and launch_t < LAUNCH * 0.35)
 	cat.crouch = 1.0 if antic >= 0.0 else 0.0
-	cat.modulate.a = 0.4 if invuln > 0.0 and fmod(invuln, 0.2) < 0.1 else 1.0
-	_shake = move_toward(_shake, 0.0, dt * 4.0)
-	_dip = move_toward(_dip, 0.0, dt * 30.0)
-	var vw := get_viewport_rect().size.x
-	cam.position = Vector2(x - CAT_SCREEN_X + vw * 0.5, 360.0)
-	cam.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 6.0 * _shake + Vector2(0, _dip)
+	cat.spin = -spin
+	cat.frozen = false
+	cat.zoom = 1.0 if zoom_t > 0.0 else 0.0
+	cat.modulate.a = 0.0 if live and invuln > 0.0 and fmod(invuln, 0.18) < 0.07 else 1.0
+	if live and not grounded:
+		fx.trail(Vector2(x, y - 30))
+	if live and zoom_t > 0.0:
+		fx.eye(cat.eye_pos)
+	var roof := building_at(x)
+	shadow.on_roof = roof != null and y <= roof.position.y + 2.0
+	if roof:
+		shadow.position = Vector2(x, roof.position.y)
+		shadow.height = roof.position.y - y
+	_shake = move_toward(_shake, 0.0, dt * 3.4)
+	_dip = move_toward(_dip, 0.0, dt * 34.0)
+	_flash = move_toward(_flash, 0.0, dt * 3.0)
+	_intro = move_toward(_intro, 0.0 if state == "title" else 1.0, dt * 1.1)
+	_camera(dt, roof)
+	_light()
+	_stems(live)
 	hud.hearts = hearts
 	hud.fish = fish
-	if not x == x or not y == y:
+	hud.metres = metres()
+	hud.mult = mult()
+	var cm := chain_mult()
+	hud.chain_k = 1.0 if cm >= 5 else float(chain - CHAIN_STEPS[cm - 1]) / (CHAIN_STEPS[cm] - CHAIN_STEPS[cm - 1])
+	hud.meter = meter / meter_need
+	hud.zoom_k = zoom_t / ZOOM_TIME
+	hud.show_controls = live
+	if is_nan(x) or is_nan(y):
 		stats.nan = true
 
 
-# ---------------- Autopilot & tests ----------------
-
-## Distance (cat front → obstacle hitbox) at which to press jump so the fixed
-## arc clears an obstacle of this size, centred in the safe window.
-func jump_trigger(o: Dictionary) -> float:
-	var r: Rect2 = o.rect.grow(-FORGIVE)
-	var h := -r.position.y + 2.0
-	var disc := JUMP_V * JUMP_V - 2.0 * GRAVITY * h
-	if disc <= 0.0:
-		return -1.0
-	var t1 := (JUMP_V - sqrt(disc)) / GRAVITY
-	var t2 := (JUMP_V + sqrt(disc)) / GRAVITY
-	var d_min := speed * t1
-	var d_max := speed * t2 - r.size.x - CAT_W
-	return (d_min + d_max) * 0.5 + speed * ANTIC
-
-
-func _autopilot() -> void:
-	var b := _building_at(x)
-	if grounded and b != null and b.position.x + b.w - x < speed * 0.1 + 14.0:
-		_jump()
-	for bb in buildings:
-		for o in bb.obstacles:
-			var d: float = bb.position.x + o.rect.position.x + FORGIVE - (x + CAT_W * 0.5)
-			if d <= 0.0 or not grounded:
-				continue
-			if o.act == "slide":
-				if d < speed * 0.1 + 6.0 and slide_t <= 0.0:
-					_slide()
-			elif d < jump_trigger(o) and antic < 0.0:
-				_jump()
-
-
-var _test_t := 0.0
-var _phase := 0
-
-
-func _test_step(dt: float) -> void:
-	_test_t += dt
-	match _phase:
-		0:  # autopilot run
-			if state == "over":
-				_finish(false)
-			elif _test_t > test_seconds * 0.7:
-				autopilot = false
-				_phase = 1
-		1:  # hands off: must eventually die (gap or obstacles)
-			if state == "over":
-				_phase = 2
-				_test_t = test_seconds * 0.7
-				_start()
-				autopilot = true
-			elif _test_t > test_seconds * 0.7 + 15.0:
-				_finish(false)
-		2:
-			if _test_t > test_seconds * 0.7 + 2.0:
-				_finish(state == "run")
-
-
-func _finish(restart_ok: bool) -> void:
-	print("TEST_REPORT ", JSON.stringify(stats), " fish=", fish, " restart_ok=", restart_ok)
-	var ok: bool = restart_ok and not stats.nan and stats.jumps > 2 and stats.gaps >= 2 and stats.fish > 0 \
-		and stats.deaths == 1 and stats.restarts == 1
-	print("TEST_RESULT ", "PASS" if ok else "FAIL")
-	get_tree().quit(0 if ok else 1)
-
-
-func _build_scenario() -> void:
-	var kind := scenario.get_slice(":", 0)
-	var sp := fixed_speed if fixed_speed > 0.0 else SPEED0
-	if kind == "gap":
-		var reach := sp * 2.0 * JUMP_V / GRAVITY
-		next_top = 470.0
-		_add_building(-400.0, 500.0, 1700.0, 0.55 * reach, false, sp)
-		_add_building(1300.0 + 0.55 * reach, 470.0, 1500.0, 0.0, false, sp)
-	else:
-		var b := _add_building(-400.0, 500.0, 3000.0, 0.0, false, sp)
-		b.add_obstacle(kind, 1500.0)
-		b.queue_redraw()
-
-
-var _sc_t := 0.0
-var _sc_done := false
-
-
-func _scenario_step(dt: float) -> void:
-	if _sc_done:
-		return
-	_sc_t += dt
-	var kind := scenario.get_slice(":", 0)
-	var act := scenario.get_slice(":", 1)
-	if kind == "touch":
-		_touch_scenario()
-		return
-	autopilot = act == "act"
-	var end_x := 2600.0 if kind == "gap" else 1100.0 + 800.0
-	if state == "over" or x > end_x or _sc_t > 12.0:
-		_sc_done = true
-		var hit: bool = stats.hits > 0
-		var died: bool = state == "over"
-		var expect_ok: bool = (not hit and not died and x > end_x and (stats.gaps == 1 or kind != "gap")) if act == "act" else (died if kind == "gap" else hit)
-		print("SCENARIO %s %s speed=%d hit=%s died=%s gaps=%d -> %s" % [kind, act, int(speed), hit, died, stats.gaps, "PASS" if expect_ok else "FAIL"])
-		get_tree().quit(0 if expect_ok else 1)
-
-
-## Drives the real input path with synthetic touch events: PLAY button,
-## tap-to-jump, swipe-down-to-slide, and the on-screen buttons.
-func _touch_scenario() -> void:
-	var t := _sc_t
+func _camera(dt: float, roof: Rooftop) -> void:
 	var vs := get_viewport_rect().size
-	var steps := [
-		[0.3, "play"], [1.5, "tap"], [1.55, "release"], [1.7, "c_tap"], [2.6, "swipe"], [2.65, "drag"], [2.7, "lift"],
-		[2.8, "c_swipe"], [3.6, "slide_btn"], [3.7, "c_slide"], [4.6, "jump_btn"], [4.8, "c_jump"], [5.6, "check"],
-	]
-	for s in steps:
-		if t >= s[0] and t - (1.0 / 60.0) < s[0]:
-			var mid := Vector2(vs.x * 0.3, vs.y * 0.45)
-			match s[1]:
-				"play":
-					var c := play_btn.get_global_rect().get_center()
-					_send_touch(c, true)
-					_send_touch(c, false)
-				"tap":
-					stats["j0"] = stats.jumps
-					_send_touch(mid, true)
-				"release":
-					_send_touch(mid, false)
-				"c_tap":
-					stats["tap_jump"] = stats.jumps > stats.j0
-				"swipe":
-					stats["s0"] = stats.slides
-					_send_touch(mid, true)
-				"drag":
-					var d := InputEventScreenDrag.new()
-					d.position = mid + Vector2(0, 90)
-					Input.parse_input_event(d)
-				"lift":
-					_send_touch(mid + Vector2(0, 90), false)
-				"c_swipe":
-					stats["swipe_slide"] = stats.slides > stats.s0
-				"slide_btn":
-					stats["s1"] = stats.slides
-					_send_touch(hud.slide_center(), true)
-					_send_touch(hud.slide_center(), false)
-				"c_slide":
-					stats["slide_btn"] = stats.slides > stats.s1
-				"jump_btn":
-					stats["j1"] = stats.jumps
-					_send_touch(hud.jump_center(), true)
-					_send_touch(hud.jump_center(), false)
-				"c_jump":
-					stats["jump_btn"] = stats.jumps > stats.j1
-				"check":
-					_sc_done = true
-					var ok: bool = stats.get("started", false) and stats.get("title_still", false) and stats.get("tap_jump", false) \
-						and stats.get("swipe_slide", false) and stats.get("slide_btn", false) and stats.get("jump_btn", false)
-					print("SCENARIO touch ", JSON.stringify(stats), " -> ", "PASS" if ok else "FAIL")
-					get_tree().quit(0 if ok else 1)
-	if t > 0.2 and t < 0.3:
-		stats["title_still"] = state == "title" and x == 0.0 and speed == 0.0
-	if t > 1.2 and state == "run":
-		stats["started"] = true
+	var fast := clampf((speed - SPEED0) / (SPEED_MAX * ZOOM_BOOST - SPEED0), 0.0, 1.0)
+	var high := clampf(((roof.position.y if roof else 500.0) - y - 170.0) / 200.0, 0.0, 1.0)
+	_zoom = lerpf(_zoom, 1.0 - 0.08 * fast - 0.05 * high, 1.0 - exp(-3.0 * dt))
+	_cam_y = lerpf(_cam_y, 360.0 - 46.0 * high, 1.0 - exp(-5.0 * dt))
+	var e := smoothstep(0.0, 1.0, _intro)
+	var z := lerpf(1.55, _zoom, e)
+	var run_pos := Vector2(x + (vs.x * 0.5 - CAT_SCREEN_X) / _zoom, _cam_y)
+	var home_pos := Vector2(x + vs.x * 0.235 / 1.55, 500.0 - vs.y * 0.25 / 1.55)
+	cam.zoom = Vector2(z, z)
+	cam.position = home_pos.lerp(run_pos, e)
+	var s := _shake * _shake * 11.0
+	cam.offset = Vector2(randf_range(-s, s), randf_range(-s, s) + _dip)
+	_cloud_t += dt * 7.0
+	for kind in _layers:
+		var f: float = Backdrop.LAYERS[kind][0]
+		var tw: float = Backdrop.LAYERS[kind][3]
+		var seen := cam.position.x * f + (_cloud_t if kind == "clouds" else 0.0)  # layer-local x at screen centre
+		# Foreground leaves hug the bottom of whatever screen this is.
+		var sink := cam.position.y + vs.y * 0.5 / z - 720.0 if kind == "front" else (cam.position.y - 360.0) * (1.0 - f) * 0.7
+		var k := floorf((seen - vs.x * 0.5 / z) / tw)
+		for i in 2:
+			_layers[kind][i].position = Vector2(cam.position.x - seen + (k + i) * tw, sink)
 
 
-func _send_touch(p: Vector2, pressed: bool) -> void:
-	var e := InputEventScreenTouch.new()
-	e.position = p
-	e.pressed = pressed
-	Input.parse_input_event(e)
+func _light() -> void:
+	_day = Day.sample(metres_f())
+	for kind in _mats:
+		Day.apply(_mats[kind], _day)
+		_mats[kind].set_shader_parameter("amt", Backdrop.LAYERS[kind][1] + Backdrop.LAYERS[kind][2] * minf(_day.lights + _day.stars, 1.0))
+	Day.apply(_world_mat, _day)
+	Day.apply(_decor_mat, _day)
+	Day.apply(_prop_mat, _day, 0.38)  # hazards never sink into the dark
+	for kind in _layers:
+		for b in _layers[kind]:
+			b.glow.modulate.a = _day.lights * (1.0 - Backdrop.LAYERS[kind][2])
+	for b in buildings:
+		b.glow.modulate.a = _day.lights
+	cat.rim = _day.rim
+	cat.night = clampf(_day.stars * 1.2, 0.0, 1.0)
+	var asp := get_viewport_rect().size.aspect()
+	_sky.set_shader_parameter("aspect", asp)
+	_sky.set_shader_parameter("top", Day.v3(_day.top))
+	_sky.set_shader_parameter("hor", Day.v3(_day.hor))
+	_sky.set_shader_parameter("sun_col", Day.v3(_day.sun))
+	_sky.set_shader_parameter("sun_pos", _day.pos)
+	_sky.set_shader_parameter("moon", _day.moon)
+	_sky.set_shader_parameter("stars", _day.stars)
+	var hurt := _flash if state == "run" or state == "dying" else 0.0
+	_vig.set_shader_parameter("flash", Vector3(0.75, 0.10, 0.08) if zoom_t <= 0.0 else Vector3(1.0, 0.70, 0.15))
+	_vig.set_shader_parameter("flash_amt", maxf(hurt * 0.55, 0.16 * float(zoom_t > 0.0)))
 
+
+func metres_f() -> float:
+	return maxf(x, 0.0) / PX_PER_M
+
+
+## Home: drone and tabla under the city. Run: the veena joins. Speed and
+## zoomies bring in the dhol.
+func _stems(live: bool) -> void:
+	if state == "title":
+		sfx.mix = [0.45, 0.0, 0.0]
+	elif live:
+		sfx.mix = [1.0, 0.85, 1.0 if zoom_t > 0.0 else clampf((speed - 520.0) / 260.0, 0.0, 0.6)]
+	else:
+		sfx.mix = [0.3, 0.0, 0.0]

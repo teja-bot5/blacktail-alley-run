@@ -3,8 +3,9 @@ extends RefCounted
 ## Hand-drawn comic helpers for CanvasItem._draw(): wobbly ink lines, plaster,
 ## cracks, exposed brick, union-outlined blobs (clouds, foliage).
 
-const LINE := Color(0.12, 0.08, 0.06)
+const LINE := Color(0.075, 0.055, 0.06)
 const W := 3.0
+const TEKO := preload("res://assets/fonts/Teko-Bold.woff2")
 
 
 static func pts(arr: Array) -> PackedVector2Array:
@@ -59,88 +60,3 @@ static func ellipse(c: Vector2, rx: float, ry: float, n := 20, from := 0.0, to :
 		var a := lerpf(from, to, float(i) / n)
 		out.append(c + Vector2(cos(a) * rx, sin(a) * ry))
 	return out
-
-
-## Stains, speckles and dry-brush strokes inside `r`.
-static func plaster(ci: CanvasItem, rng: RandomNumberGenerator, r: Rect2, base: Color) -> void:
-	for i in int(r.get_area() / 18000.0) + 2:
-		var p := Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
-		var edge := minf(minf(p.x - r.position.x, r.end.x - p.x), minf(p.y - r.position.y, r.end.y - p.y))
-		var rad := minf(rng.randf_range(18.0, 60.0), edge)
-		if rad > 4.0:
-			ci.draw_circle(p, rad, Color(base.darkened(0.3), 0.07))
-	for i in int(r.get_area() / 260.0):
-		var p := Vector2(rng.randf_range(r.position.x, r.end.x - 3), rng.randf_range(r.position.y, r.end.y - 2))
-		var c := base.darkened(0.35) if rng.randf() < 0.6 else base.lightened(0.25)
-		ci.draw_rect(Rect2(p, Vector2(rng.randf_range(1.0, 3.5), 1.4)), Color(c, 0.35))
-	for i in int(r.get_area() / 9000.0):
-		var p := Vector2(rng.randf_range(r.position.x + 10, r.end.x - 30), rng.randf_range(r.position.y + 6, r.end.y - 6))
-		ci.draw_line(p, p + Vector2(rng.randf_range(10, 26), rng.randf_range(-2, 2)), Color(base.darkened(0.25), 0.25), 1.2, true)
-
-
-## Branching crack from `start` heading roughly along `dir`.
-static func crack(ci: CanvasItem, rng: RandomNumberGenerator, start: Vector2, dir: Vector2, length: float, depth := 0) -> void:
-	var p := start
-	var path := PackedVector2Array([p])
-	var steps := int(length / 7.0)
-	for i in steps:
-		dir = dir.rotated(rng.randf_range(-0.6, 0.6)).normalized()
-		p += dir * rng.randf_range(5.0, 9.0)
-		path.append(p)
-		if depth < 2 and rng.randf() < 0.12:
-			crack(ci, rng, p, dir.rotated(rng.randf_range(-1.2, 1.2)), length * 0.45, depth + 1)
-	ci.draw_polyline(path, Color(1, 0.95, 0.85, 0.35), 1.0, true)
-	for i in path.size():
-		path[i] += Vector2(0.8, 0.8)
-	ci.draw_polyline(path, LINE, maxf(0.8, 1.6 - depth * 0.4), true)
-
-
-## Chipped plaster revealing brickwork, clipped to an irregular blob.
-static func bricks(ci: CanvasItem, rng: RandomNumberGenerator, center: Vector2, size: Vector2, wall: Color) -> void:
-	var blob := PackedVector2Array()
-	for i in 11:
-		var a := TAU * i / 11.0
-		blob.append(center + Vector2(cos(a) * size.x, sin(a) * size.y) * rng.randf_range(0.65, 1.1))
-	ci.draw_colored_polygon(blob, Color(0.45, 0.27, 0.2))
-	var bw := 22.0
-	var bh := 9.0
-	var y := center.y - size.y
-	var row := 0
-	while y < center.y + size.y:
-		var x := center.x - size.x - (bw * 0.5 if row % 2 else 0.0)
-		while x < center.x + size.x:
-			var r := Rect2(x + 1, y + 1, bw - 2, bh - 2)
-			if Geometry2D.is_point_in_polygon(r.get_center(), blob):
-				var c := Color(0.68, 0.32, 0.22).darkened(rng.randf_range(-0.1, 0.25))
-				ci.draw_rect(r, c)
-				ci.draw_line(r.position + Vector2(0, r.size.y), r.end, Color(0.25, 0.12, 0.08, 0.6), 1.2)
-			x += bw
-		y += bh
-		row += 1
-	line(ci, rng, blob, true, 4.0, wall.lightened(0.15))
-	line(ci, rng, blob, true, 1.8)
-
-
-## Union of circles with a single outer ink outline (clouds, trees, bushes).
-static func blobs(ci: CanvasItem, circles: Array, fill: Color, shade: Color, width := 2.5) -> void:
-	for c in circles:
-		ci.draw_circle(c[0], c[1] + width, LINE)
-	for c in circles:
-		ci.draw_circle(c[0], c[1], fill)
-	for c in circles:
-		ci.draw_circle(c[0] + Vector2(c[1] * 0.15, c[1] * 0.3), c[1] * 0.75, shade)
-
-
-## Script-like squiggles for shop signs (not real words).
-static func squiggle(ci: CanvasItem, rng: RandomNumberGenerator, r: Rect2, col: Color, width := 3.0) -> void:
-	var x := r.end.x - 6
-	while x > r.position.x + 12:
-		var w := rng.randf_range(14, 30)
-		var p := PackedVector2Array()
-		for i in 7:
-			var t := float(i) / 6.0
-			p.append(Vector2(x - w * t, r.get_center().y + sin(t * PI * rng.randf_range(1.0, 2.5)) * r.size.y * 0.28))
-		ci.draw_polyline(p, col, width, true)
-		if rng.randf() < 0.5:
-			ci.draw_circle(Vector2(x - w * 0.5, r.position.y + r.size.y * 0.22), width * 0.7, col)
-		x -= w + rng.randf_range(4, 9)

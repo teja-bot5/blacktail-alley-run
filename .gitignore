@@ -6,3 +6,4 @@ build/
 tools/out/
 *.log
 .DS_Store
+tools/out/
