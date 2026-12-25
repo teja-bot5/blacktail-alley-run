@@ -835,20 +835,25 @@ func _best_flag() -> void:
 		sfx.play("mission", -4.0)
 
 
-## First run only: name each move right when it is needed.
+## First run only: name each move when it is needed, and stop once it is learned.
 func _teach() -> void:
 	var h := ""
 	for b in buildings:
 		var edge := b.position.x + b.w - x
-		if edge > 0.0 and edge < speed * 0.9 and b.gap_after > 0.0:
+		if edge > 0.0 and edge < speed * 0.9 and b.gap_after > 0.0 and stats.jumps < 3:
 			h = "TAP TO JUMP"
 		for o in b.obstacles:
 			var d: float = b.position.x + o.x - x
-			if d > 0.0 and d < speed * 1.0:
-				h = {"jump": "TAP TO JUMP", "slide": "SWIPE DOWN TO SLIDE", "stay": "STAY LOW"}[o.act]
-	if not grounded and stats.flips == 0 and h == "":
-		h = "TAP AGAIN IN THE AIR TO FLIP"
-	hud.hint = h
+			if d > 0.0 and d < speed:
+				if o.act == "jump" and stats.jumps < 3:
+					h = "TAP TO JUMP"
+				elif o.act == "slide" and stats.slides < 2:
+					h = "SWIPE DOWN TO SLIDE"
+				elif o.act == "stay":
+					h = "STAY LOW"
+	if h == "" and not grounded and stats.flips == 0 and stats.jumps >= 3 and stats.jumps < 7:
+		h = "TAP AGAIN TO FLIP"
+	hud.hint = h if zoom_t <= 0.0 else ""
 	if metres() > 170:
 		save.taught = true
 		hud.hint = ""
