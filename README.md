@@ -34,12 +34,14 @@ Maintained by [teja-bot5](https://github.com/teja-bot5).
 
 ## 📥 Download for Android
 
-**[⬇️ Download BLACKTAIL v1.0.0 — Android APK](https://github.com/teja-bot5/blacktail-alley-run/releases/latest)**
+![The cat racing across painted Vijayawada rooftops](docs/gameplay.jpg)
 
-1. Download `blacktail-alley-run-debug.apk` from the latest release.
+**[⬇️ Download BLACKTAIL v2.0.0 — Android APK](https://github.com/teja-bot5/blacktail-alley-run/releases/latest/download/blacktail-alley-run-debug.apk)**
+
+1. Download `blacktail-alley-run-debug.apk` with the link above.
 2. Open the downloaded APK on your Android phone.
 3. If prompted, allow installation from your browser or file manager.
-4. Install and play.
+4. Install and play. Coming from v1.0.0? Uninstall it first, just this once.
 
 > [!WARNING]
 > This is a **debug APK** intended for testing. It is not a Play Store release. Android may display a security warning when installing it.

@@ -15,6 +15,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write  # to publish the release below
 
     steps:
       - name: Checkout repository
@@ -68,8 +70,8 @@ jobs:
 
       - name: Configure Godot for Android export
         run: |
-          keytool -genkeypair -v -keystore ~/debug.keystore -storepass android -alias androiddebugkey \
-            -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          # One fixed test key, so a new APK installs over the last one.
+          cp tools/signing/debug.keystore ~/debug.keystore
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/debug.keystore" >> "$GITHUB_ENV"
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
@@ -105,3 +107,17 @@ jobs:
           name: blacktail-alley-run-debug-apk
           path: build/blacktail-alley-run-debug.apk
           if-no-files-found: error
+
+      # Bump version/name in export_presets.cfg to publish the next release.
+      - name: Publish release for a new version
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v$(sed -n 's/^version\/name="\(.*\)"/\1/p' export_presets.cfg)"
+          if gh release view "$v" > /dev/null 2>&1; then
+            echo "$v is already published"
+          else
+            gh release create "$v" build/blacktail-alley-run-debug.apk --target "$GITHUB_SHA" \
+              --title "BLACKTAIL ${v}" --notes-file docs/RELEASE_NOTES.md --latest
+          fi
