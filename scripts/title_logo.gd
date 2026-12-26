@@ -1,10 +1,10 @@
 class_name TitleLogo
 extends Control
 ## Home-screen title treatment: hand-inked BLACKTAIL lettering in a vintage
-## street-poster style (Teko Bold, OFL), with a cat tail curling off the final
+## street-poster style (Lilita One, OFL), with a cat tail curling off the final
 ## "L", an "ALLEY RUN" ribbon and a small hand-painted best-score sign.
 
-const FONT := preload("res://assets/fonts/Teko-Bold.woff2")
+const FONT := Lettering.DISPLAY
 const CREAM := Color(0.98, 0.9, 0.72)
 const TERRACOTTA := Color(0.66, 0.24, 0.15)
 const TEAL := Color(0.2, 0.47, 0.48)
@@ -20,7 +20,7 @@ func _ready() -> void:
 
 func _draw() -> void:
 	_rng.seed = 7  # same "hand" every frame: no shimmering outline
-	var fs := int(clampf(size.x * 0.222, 96.0, 184.0))
+	var fs := int(clampf(size.x * 0.182, 84.0, 152.0))
 	var text := "BLACKTAIL"
 	var tw := FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var base := Vector2((size.x - tw) * 0.5, size.y * 0.05 + fs * 0.95)
@@ -30,12 +30,11 @@ func _draw() -> void:
 		var j := Vector2(_rng.randf_range(-1.6, 1.6), _rng.randf_range(-1.6, 1.6))
 		draw_string_outline(FONT, base + j, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, int(fs * 0.11), Ink.LINE)
 	draw_string(FONT, base, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, CREAM)
-	# Worn-print highlight along the top of the letters.
-	draw_string(FONT, base + Vector2(0, -2), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.12))
-	_tail(base + Vector2(tw - fs * 0.04, -fs * 0.06), fs)
-	var ribbon_y := base.y + fs * 0.12
+	_tail(base + Vector2(tw - fs * 0.04, -fs * 0.06), fs * 1.18)
+	var ribbon_y := base.y + fs * 0.20
 	_ribbon(Vector2(size.x * 0.5, ribbon_y + fs * 0.2), fs)
-	_best_sign(Vector2(size.x * 0.5, ribbon_y + fs * 0.64), fs)
+	if best > 0:
+		_best_sign(Vector2(size.x * 0.5, ribbon_y + fs * 0.62), fs)
 
 
 ## Black cat tail sweeping out of the foot of the "L" and curling over it.
@@ -68,11 +67,11 @@ func _stroke(p: PackedVector2Array, widths: Array, grow: float, col: Color) -> v
 
 
 func _ribbon(c: Vector2, fs: float) -> void:
-	var text := "ALLEY  RUN"
-	var ts := int(fs * 0.3)
+	var text := "ALLEY RUN"
+	var ts := int(fs * 0.27)
 	var tw := FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, ts).x
 	var hw := tw * 0.5 + ts * 0.9
-	var hh := ts * 0.48
+	var hh := ts * 0.62
 	var notch := hh * 0.9
 	var poly := Ink.pts([c + Vector2(-hw - notch, -hh), c + Vector2(hw + notch, -hh), c + Vector2(hw, 0),
 		c + Vector2(hw + notch, hh), c + Vector2(-hw - notch, hh), c + Vector2(-hw, 0)])
@@ -84,13 +83,13 @@ func _ribbon(c: Vector2, fs: float) -> void:
 ## Small hand-painted street sign: secondary to the title, still readable.
 func _best_sign(c: Vector2, fs: float) -> void:
 	var label := "BEST"
-	var value := str(best)
+	var value := Lettering.group(best)
 	var ls := int(fs * 0.17)
 	var vs := int(fs * 0.26)
 	var lw := FONT.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, ls).x
 	var vw := FONT.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, vs).x
 	var w := lw + vw + fs * 0.32
-	var h := vs * 0.95
+	var h := vs * 1.3
 	draw_set_transform(c, -0.03, Vector2.ONE)
 	var r := Rect2(-w * 0.5, -h * 0.5, w, h)
 	draw_rect(Rect2(r.position + Vector2(4, 5), r.size), Color(0, 0, 0, 0.25))

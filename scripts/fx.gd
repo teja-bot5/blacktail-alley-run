@@ -1,20 +1,19 @@
 class_name Fx
 extends Node2D
 ## All transient world effects in one node: dust, debris, sparks, jump arcs,
-## zoomies streak, popup words and the contact shadow under the cat.
+## zoomies streak, and the contact shadow under the cat.
 
 const ARC_LIFE := 0.34
 
 var rim := Color.WHITE
 var _puffs: Array = []   # [pos, vel, age, life, radius, Color]
 var _bits: Array = []    # [pos, vel, age, life, size, Color, rot, spin, floor_y]
-var _pops: Array = []    # [pos, text, age, size, Color]
 var _arc: Array = []     # [pos, age]
 var _eye: Array = []     # [pos, age]
 
 
 func clear() -> void:
-	for a in [_puffs, _bits, _pops, _arc, _eye]:
+	for a in [_puffs, _bits, _arc, _eye]:
 		a.clear()
 
 
@@ -46,18 +45,13 @@ func sparkle(at: Vector2, col: Color, n := 6) -> void:
 		_puffs.append([at + Vector2.from_angle(a) * 10, Vector2.from_angle(a) * randf_range(90, 190), 0.0, randf_range(0.18, 0.32), randf_range(2.4, 4.2), col])
 
 
-func pop(at: Vector2, text: String, col: Color, size_px := 40) -> void:
-	for p in _pops:
-		if absf(p[0].x - at.x) < 130.0 and absf(p[0].y - at.y) < 34.0:
-			at.y -= 40.0
-	_pops.append([at, text, 0.0, size_px, col])
-
-
 func trail(at: Vector2) -> void:
 	_arc.append([at, 0.0])
 
 
 func eye(at: Vector2) -> void:
+	if not _eye.is_empty() and at.x - _eye[-1][0].x < 9.0:
+		return  # even spacing keeps the streak smooth
 	_eye.append([at, 0.0])
 
 
@@ -75,15 +69,12 @@ func _process(dt: float) -> void:
 			b[0].y = b[8] - 4.0
 			b[1] = Vector2(b[1].x * 0.6, -b[1].y * 0.35)
 			b[7] *= 0.5
-	for p in _pops:
-		p[2] += dt
 	for a in _arc:
 		a[1] += dt
 	for a in _eye:
 		a[1] += dt
 	_puffs = _puffs.filter(func(p): return p[2] < p[3])
 	_bits = _bits.filter(func(p): return p[2] < p[3])
-	_pops = _pops.filter(func(p): return p[2] < 0.9)
 	_arc = _arc.filter(func(p): return p[1] < ARC_LIFE)
 	_eye = _eye.filter(func(p): return p[1] < 0.42)
 	queue_redraw()
@@ -102,8 +93,8 @@ func _draw() -> void:
 	_ribbon(_arc, ARC_LIFE, Vector2(-13, 29), Color(Ink.LINE, 0.6), 3.4)
 	_ribbon(_arc, ARC_LIFE, Vector2(-26, 10), Color(1, 0.99, 0.94, 0.9), 4.2)
 	_ribbon(_arc, ARC_LIFE, Vector2(-14, 26), Color(1, 0.99, 0.94, 0.7), 2.8)
-	_ribbon(_eye, 0.42, Vector2.ZERO, Color(1.0, 0.62, 0.10, 0.5), 15.0)
-	_ribbon(_eye, 0.42, Vector2.ZERO, Color(1.0, 0.86, 0.36, 0.95), 5.0)
+	_ribbon(_eye, 0.42, Vector2.ZERO, Color(1.0, 0.62, 0.10, 0.4), 10.0)
+	_ribbon(_eye, 0.42, Vector2.ZERO, Color(1.0, 0.86, 0.36, 0.9), 3.6)
 	for p in _puffs:
 		if p[4] > 4.5:
 			var k0: float = p[2] / p[3]
@@ -118,13 +109,3 @@ func _draw() -> void:
 		draw_colored_polygon(q, Color(b[5], a))
 		q.append(q[0])
 		draw_polyline(q, Color(Ink.LINE, a), 2.0, true)
-	for p in _pops:
-		var t: float = p[2]
-		var s := 1.0 + 0.5 * exp(-t * 16.0) * cos(t * 26.0) if t > 0.05 else lerpf(0.3, 1.5, t / 0.05)
-		var a := clampf((0.9 - t) * 4.0, 0.0, 1.0)
-		var fs: int = p[3]
-		var tw := Ink.TEKO.get_string_size(p[1], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		draw_set_transform(p[0] + Vector2(0, -46.0 * (1.0 - exp(-t * 5.0))), -0.05, Vector2(s, s))
-		draw_string_outline(Ink.TEKO, Vector2(-tw * 0.5, 0), p[1], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 11, Color(Ink.LINE, a))
-		draw_string(Ink.TEKO, Vector2(-tw * 0.5, 0), p[1], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(p[4], a))
-	draw_set_transform(Vector2.ZERO)

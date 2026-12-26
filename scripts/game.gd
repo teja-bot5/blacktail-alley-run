@@ -7,7 +7,8 @@ const GRAVITY := 2900.0
 const JUMP_V := 1010.0         # fixed arc: same height every jump (predictable)
 const FLIP_V := 860.0          # second jump, in the air
 const BOUNCE_V := 1380.0       # charpai
-const ANTIC := 0.06            # anticipation crouch before takeoff
+const ANTIC := 0.06            # crouch before takeoff; also the time a tap has to turn into a swipe
+const ANTIC_BUTTON := 0.025    # a button press cannot be a swipe: go at once
 const COYOTE := 0.1
 const BUFFER := 0.14
 const FLIP_WAIT := 0.07        # a touch in the air waits this long to prove it is not a swipe
@@ -58,6 +59,7 @@ var grounded := true
 var coyote := 0.0
 var buffer := 0.0
 var antic := -1.0
+var antic_len := ANTIC
 var slide_t := 0.0
 var slide_x := 0.0
 var flips_left := 1
@@ -69,7 +71,7 @@ var fish := 0
 var points := 0
 var chain := 0
 var meter := 0.0
-var meter_need := 40.0
+var meter_need := 32.0
 var zoom_t := 0.0
 var magnet_t := 0.0            # outlasts zoomies, so the last arc is never lost
 var freeze := 0.0
@@ -96,6 +98,7 @@ var _intro := 0.0              # 0 = home framing, 1 = run framing
 var _zoom := 1.0
 var _cam_y := 360.0
 var _shake := 0.0
+var _shake_t := 0.0
 var _dip := 0.0
 var _flash := 0.0
 var _die_t := 0.0
@@ -273,7 +276,7 @@ func _reset() -> void:
 	points = 0
 	chain = 0
 	meter = 0.0
-	meter_need = 40.0
+	meter_need = 32.0
 	zoom_t = 0.0
 	magnet_t = 0.0
 	freeze = 0.0
@@ -398,7 +401,7 @@ func add_building(bx: float, top: float, w: float, gap: float, obstacles: bool, 
 		_add_fish(b.position + s)
 	for s in b.milk_spots:
 		_add_fish(b.position + s, true)
-	if gap > 0.0:
+	if gap > 0.0 and rng.randf() < 0.65:
 		# Real jump curve, leaving a stride before the ledge.
 		var x0 := bx + w - sp * 0.04 - 10.0
 		for i in 5:
@@ -432,7 +435,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k: int = event.keycode
 		if k in [KEY_UP, KEY_W, KEY_SPACE]:
 			if state == "run":
-				jump()
+				jump(true)
 			else:
 				_on_play()
 		elif k in [KEY_DOWN, KEY_S]:
@@ -449,7 +452,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif at.distance_to(hud.slide_center()) < Hud.BTN_R * 1.25:
 				slide()
 			elif at.distance_to(hud.jump_center()) < Hud.BTN_R * 1.25:
-				jump()
+				jump(true)
 			else:  # anywhere else: tap = jump, swipe down = slide
 				_touch_id = event.index
 				_held_back = false
@@ -478,9 +481,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_held_back = true
 
 
-func jump() -> void:
+func jump(from_button := false) -> void:
 	if state != "run":
 		return
+	antic_len = ANTIC_BUTTON if from_button else ANTIC
 	hud.press_jump = 1.0
 	if not grounded and coyote <= 0.0 and flips_left > 0 and not _about_to_land():
 		_flip()
@@ -568,18 +572,18 @@ func _simulate(dt: float) -> void:
 		if flip_wait < 0.0:
 			jump()
 	if spin > 0.0:
-		spin = maxf(spin - TAU * dt / 0.42, 0.0)
+		spin = maxf(spin - TAU * dt / 0.46, 0.0)
 
 	var b := building_at(x)
 	if zoom_t > 0.0 and grounded and b != null and b.position.x + b.w - x < speed * 0.09 + 8.0:
 		buffer = maxf(buffer, 0.02)  # zoomies never throw the cat off a roof
 	if buffer > 0.0 and antic < 0.0 and (grounded or coyote > 0.0) and launch_t > LAUNCH * 0.5:
-		antic = 0.0 if grounded else ANTIC  # no crouch when leaving a ledge late
+		antic = 0.0 if grounded else antic_len  # no crouch when leaving a ledge late
 		buffer = 0.0
 		slide_t = 0.0
 	if antic >= 0.0:
 		antic += dt
-		if antic >= ANTIC:
+		if antic >= antic_len:
 			antic = -1.0
 			_leave_ground(-JUMP_V)
 			stats.jumps += 1
@@ -641,7 +645,7 @@ func _touch_down(b: Rooftop) -> void:
 	flips_left = 1
 	spin = 0.0
 	fx.thud(Vector2(x, y), f)
-	_dip = f * 6.0
+	_dip = f * 3.0
 	sfx.play("land", -8.0 + 3.0 * f, 0.08)
 	vy = 0.0
 
@@ -727,10 +731,10 @@ func _skill(pts: int, word := "", col := Color.WHITE) -> void:
 	points += pts * mult()
 	run.combo = maxi(run.combo, chain_mult())
 	if mult() > before:
-		fx.pop(Vector2(x + 30, y - 130), "COMBO x%d" % mult(), Hud.GOLD, 54)
+		hud.say("COMBO x%d" % mult(), Hud.GOLD, Lettering.L, 2)
 		sfx.play("fish", -4.0, 0.0, 1.5)
 	elif word != "":
-		fx.pop(Vector2(x + 30, y - 120), word, col, 46)
+		hud.say(word, col, Lettering.L - 6, 1)
 
 
 func _smash(o: Dictionary, r: Rect2) -> void:
@@ -744,8 +748,8 @@ func _smash(o: Dictionary, r: Rect2) -> void:
 		seen = Rect2(r.position.x, r.end.y - h, r.size.x, h)
 	fx.debris(seen, o.node.shards(), speed * 1.1, _last_roof.position.y if _last_roof else y)
 	o.node.smash()
-	_shake = maxf(_shake, 0.8)
-	freeze = 0.035
+	_shake = maxf(_shake, 0.55)
+	freeze = 0.02
 	_skill(20, "SMASH!", Color(1.0, 0.80, 0.24))
 	sfx.play("smash", -4.0, 0.08)
 	_buzz(25)
@@ -784,7 +788,7 @@ func _collect(centre: Vector2) -> void:
 		if f.milk:
 			hearts = mini(hearts + 1, 3)
 			stats.milk += 1
-			fx.pop(f.position + Vector2(0, -50), "+1 LIFE", Color(1, 0.97, 0.9), 48)
+			hud.say("+1 LIFE", Lettering.CREAM, Lettering.L, 3)
 			fx.sparkle(f.position, Color(1, 1, 1), 10)
 			sfx.play("milk", -3.0)
 			continue
@@ -794,8 +798,7 @@ func _collect(centre: Vector2) -> void:
 		run.fish = fish
 		stats.fish += 1
 		points += 2 * mult()
-		hud.fly(get_viewport().get_canvas_transform() * f.position - hud.global_position)
-		fx.sparkle(f.position, Color(1.0, 0.84, 0.3), 5)
+		fx.sparkle(f.position, Color(1.0, 0.84, 0.3), 4)
 		# Each fish in a line rings one step higher (same raga as the music).
 		var step: int = [0, 3, 5, 8, 10, 12][mini(_streak, 5)]
 		sfx.play("fish", -9.0, 0.0, pow(2.0, step / 12.0))
@@ -808,13 +811,13 @@ func _collect(centre: Vector2) -> void:
 
 func _zoomies() -> void:
 	meter = 0.0
-	meter_need = minf(meter_need + 15.0, 120.0)
+	meter_need = minf(meter_need + 12.0, 96.0)
 	zoom_t = ZOOM_TIME
 	magnet_t = ZOOM_TIME + 1.0
 	stats.zoomies += 1
 	run.zoomies += 1
-	_shake = 0.7
-	fx.pop(Vector2(x + 60, y - 150), "ZOOMIES!", Hud.GOLD, 84)
+	_shake = 0.4
+	hud.say("ZOOMIES!", Hud.GOLD, Lettering.XL, 4)
 	sfx.play("zoom", -3.0)
 	_buzz(90)
 
@@ -831,7 +834,7 @@ func _scare_birds() -> void:
 func _best_flag() -> void:
 	if not _flagged and save.best_m > 60 and metres() > save.best_m:
 		_flagged = true
-		fx.pop(Vector2(x + 40, y - 150), "NEW BEST DISTANCE", Color(1, 0.97, 0.88), 58)
+		hud.say("NEW BEST DISTANCE", Lettering.CREAM, Lettering.L, 3)
 		sfx.play("mission", -4.0)
 
 
@@ -916,11 +919,11 @@ func _update_view(dt: float) -> void:
 	cat.sliding = slide_t > 0.0
 	cat.sitting = state == "title" or (live and launch_t < LAUNCH * 0.35)
 	cat.crouch = 1.0 if antic >= 0.0 else 0.0
-	cat.spin = -spin
+	cat.spin = -TAU * smoothstep(0.0, 1.0, spin / TAU)
 	cat.frozen = false
 	cat.zoom = 1.0 if zoom_t > 0.0 else 0.0
 	cat.modulate.a = 0.0 if live and invuln > 0.0 and fmod(invuln, 0.18) < 0.07 else 1.0
-	if live and not grounded:
+	if live and not grounded and zoom_t <= 0.0:
 		fx.trail(Vector2(x, y - 30))
 	if live and zoom_t > 0.0:
 		fx.eye(cat.eye_pos)
@@ -952,7 +955,7 @@ func _update_view(dt: float) -> void:
 func _camera(dt: float, roof: Rooftop) -> void:
 	var vs := get_viewport_rect().size
 	var fast := clampf((speed - SPEED0) / (SPEED_MAX * ZOOM_BOOST - SPEED0), 0.0, 1.0)
-	var high := clampf(((roof.position.y if roof else 500.0) - y - 170.0) / 200.0, 0.0, 1.0)
+	var high := clampf(((roof.position.y if roof else 500.0) - y - 215.0) / 170.0, 0.0, 1.0)
 	_zoom = lerpf(_zoom, 1.0 - 0.08 * fast - 0.05 * high, 1.0 - exp(-3.0 * dt))
 	_cam_y = lerpf(_cam_y, 360.0 - 46.0 * high, 1.0 - exp(-5.0 * dt))
 	var e := smoothstep(0.0, 1.0, _intro)
@@ -961,8 +964,9 @@ func _camera(dt: float, roof: Rooftop) -> void:
 	var home_pos := Vector2(x + vs.x * 0.235 / 1.55, 500.0 - vs.y * 0.25 / 1.55)
 	cam.zoom = Vector2(z, z)
 	cam.position = home_pos.lerp(run_pos, e)
-	var s := _shake * _shake * 11.0
-	cam.offset = Vector2(randf_range(-s, s), randf_range(-s, s) + _dip)
+	var s := _shake * _shake * 8.0
+	_shake_t += dt
+	cam.offset = Vector2(sin(_shake_t * 47.0) * s, sin(_shake_t * 39.0 + 1.0) * s * 0.8 + _dip)  # a wave, not static
 	_cloud_t += dt * 7.0
 	for kind in _layers:
 		var f: float = Backdrop.LAYERS[kind][0]

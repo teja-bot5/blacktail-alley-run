@@ -12,6 +12,7 @@ run() {
 H="$GODOT --headless --fixed-fps 120 --"
 runs=8; secs=200; monkey=900; [ "$1" = quick ] && { runs=3; secs=90; monkey=200; }
 run $H --unit
+run $H --perf --secs=60
 run $H --fair --runs=$runs --secs=$secs
 for s in 1 2 3; do run $H --monkey --secs=$monkey --seed=$s; done
 # Real touch events need a real display server: use a virtual one.

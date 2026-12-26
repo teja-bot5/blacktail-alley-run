@@ -5,7 +5,6 @@ extends RefCounted
 
 const LINE := Color(0.075, 0.055, 0.06)
 const W := 3.0
-const TEKO := preload("res://assets/fonts/Teko-Bold.woff2")
 
 
 static func pts(arr: Array) -> PackedVector2Array:
