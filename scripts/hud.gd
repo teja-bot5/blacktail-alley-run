@@ -148,7 +148,9 @@ func _toast(s: String, t: float) -> void:
 	var k := 1.0 - pow(1.0 - clampf(t * 4.0, 0.0, 1.0), 3.0)
 	k *= clampf((2.6 - t) * 5.0, 0.0, 1.0)
 	var tw := Lettering.width(s, Lettering.S, Lettering.BODY)
-	var r := Rect2((size.x - tw) * 0.5 - 40, lerpf(-60.0, 138.0, k), tw + 66, 46)
+	# Opens in place like a shutter, so it never crosses the distance counter.
+	draw_set_transform(Vector2(size.x * 0.5, 161), 0.0, Vector2(lerpf(0.9, 1.0, k), maxf(k, 0.01)))
+	var r := Rect2(-tw * 0.5 - 33, -23, tw + 66, 46)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.10, 0.36, 0.38)
 	sb.border_color = Ink.LINE
@@ -158,6 +160,7 @@ func _toast(s: String, t: float) -> void:
 	var c := r.position + Vector2(25, 23)
 	draw_polyline(Ink.pts([c + Vector2(-8, 0), c + Vector2(-2, 7), c + Vector2(9, -7)]), GOLD, 5.0, true)
 	Lettering.put(self, r.position + Vector2(44, 32), s, Lettering.S, CREAM, 0.0, false, Lettering.BODY)
+	draw_set_transform(Vector2.ZERO)
 
 
 ## A few long streaks along the bottom, sliding steadily. The lane stays clean.

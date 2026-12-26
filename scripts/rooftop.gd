@@ -227,6 +227,7 @@ func _features() -> void:
 	var end := w - 160.0
 	var x := rng.randf_range(70.0, 130.0)
 	var last := -1
+	var board := rng.randi() % Art.BOARDS.size()
 	while x < end - 60.0:
 		var pick := rng.randi() % 6
 		if pick == last:
@@ -250,7 +251,8 @@ func _features() -> void:
 				if x + z < end:
 					var y := rng.randf_range(80, 96)
 					draw_rect(Rect2(x - 7, y + 9, z, 62), Color(0.08, 0.03, 0.05, 0.34))
-					draw_texture_rect(Art.BOARDS[rng.randi() % Art.BOARDS.size()], Rect2(x, y, 156, 64), false)
+					board = (board + rng.randi_range(1, Art.BOARDS.size() - 1)) % Art.BOARDS.size()  # never twice in a row
+					draw_texture_rect(Art.BOARDS[board], Rect2(x, y, 156, 64), false)
 					glow.pools.append([Vector2(x + 78, y + 20), 150.0, Color(1.0, 0.7, 0.35, 0.40)])
 			3, 4:
 				z = 76.0
