@@ -1,6 +1,7 @@
 class_name Hud
 extends Control
 ## In-run HUD. The cat's face is the zoomies meter: its ring fills with fish.
+## Words have one place on screen and wait their turn: shouts, then goals, then hints.
 
 const BTN_R := 62.0
 const CREAM := Color(1, 0.97, 0.88)
@@ -16,17 +17,17 @@ var zoom_k := 0.0        # zoomies time left, 0..1
 var show_controls := true
 var hint := ""
 var toasts: Array = []   # [text, age]
+var shout := []          # [text, colour, size, priority, age]
 var press_jump := 0.0
 var press_slide := 0.0
 
 var _t := 0.0
-var _fly: Array = []     # [pos, age]
 var _bump := 0.0
 var _heart_hit := 0.0
 var _last_hearts := 3
 var _mult_pop := 0.0
 var _last_mult := 1
-var _shown_fish := 0
+var _last_fish := 0
 
 
 func jump_center() -> Vector2:
@@ -42,17 +43,18 @@ func pause_rect() -> Rect2:
 
 
 func reset() -> void:
-	_fly.clear()
 	toasts.clear()
-	_shown_fish = 0
+	shout = []
+	_last_fish = 0
 	_last_hearts = 3
 	_last_mult = 1
 	hint = ""
 
 
-## A collected fish flies from the world to the counter.
-func fly(from: Vector2) -> void:
-	_fly.append([from, 0.0])
+## One shout at a time. A bigger event replaces a smaller one, never the reverse.
+func say(s: String, col := CREAM, size_ := Lettering.L, priority := 1) -> void:
+	if shout.is_empty() or priority >= shout[3]:
+		shout = [s, col, size_, priority, 0.0]
 
 
 func toast(text: String) -> void:
@@ -72,24 +74,18 @@ func _process(d: float) -> void:
 	if mult != _last_mult:
 		_mult_pop = 1.0
 		_last_mult = mult
-	for f in _fly:
-		f[1] += d * 2.6
-		if f[1] >= 1.0:
-			_bump = 1.0
-	_fly = _fly.filter(func(f): return f[1] < 1.0)
-	_shown_fish = fish - _fly.size()
-	if toasts.size() > 0:
+	if fish != _last_fish:
+		_bump = 1.0
+		_last_fish = fish
+	if not shout.is_empty():
+		shout[4] += d
+		if shout[4] > (0.75 if shout[3] < 2 else 1.15):
+			shout = []
+	elif toasts.size() > 0:
 		toasts[0][1] += d
 		if toasts[0][1] > 2.6:
 			toasts.pop_front()
 	queue_redraw()
-
-
-func text(p: Vector2, s: String, fs: int, col: Color, align := 0.0, out := 10) -> void:
-	var tw := Ink.TEKO.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	p.x -= tw * align
-	draw_string_outline(Ink.TEKO, p + Vector2(0, 2), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out, Ink.LINE)
-	draw_string(Ink.TEKO, p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
 func _draw() -> void:
@@ -102,19 +98,20 @@ func _draw() -> void:
 			k = 1.0 + 0.10 * sin(_t * 9.0)
 		_heart(Vector2(158 + i * 52, 54), i < hearts, k)
 	var cx := size.x * 0.5
-	text(Vector2(cx, 70), "%d m" % metres, 62, CREAM, 0.5, 12)
-	if mult > 1 or chain_k > 0.0:
-		var fs := int(40 + 16 * _mult_pop)
-		text(Vector2(cx, 110), "x%d" % mult, fs, GOLD, 0.5, 10)
-		draw_rect(Rect2(cx - 40, 120, 80, 7), Color(Ink.LINE, 0.75))
-		draw_rect(Rect2(cx - 38, 122, 76 * chain_k, 3), GOLD)
-	var fx := size.x - 270
-	Fish.paint(self, Vector2(fx, 56), 1.35 + 0.35 * _bump)
-	text(Vector2(fx + 34, 74), "x %03d" % _shown_fish, 54, CREAM)
-	for f in _fly:
-		var e: float = f[1] * f[1]
-		var p: Vector2 = f[0].lerp(Vector2(fx, 56), e) + Vector2(0, -90.0 * sin(f[1] * PI))
-		Fish.paint(self, p, lerpf(1.0, 1.35, f[1]))
+	# Distance: digits in fixed cells, the unit small beside them.
+	var m := str(metres)
+	var mw := Lettering.num_width(m, 50)
+	Lettering.num(self, Vector2(cx - mw * 0.5 - 10, 70), m, 50, CREAM)
+	Lettering.put(self, Vector2(cx + mw * 0.5 - 4, 70), "m", Lettering.M, CREAM)
+	if mult > 1:
+		var fs := int(30 + 8 * _mult_pop)
+		Lettering.put(self, Vector2(cx, 106), "x%d" % mult, fs, GOLD, 0.5)
+		draw_rect(Rect2(cx - 32, 115, 64, 6), Color(Ink.LINE, 0.7))
+		draw_rect(Rect2(cx - 30, 117, 60 * chain_k, 2), GOLD)
+	var fx := size.x - 262
+	Fish.paint(self, Vector2(fx, 54), 1.35 + 0.18 * _bump)
+	Lettering.put(self, Vector2(fx + 38, 68), "x", Lettering.M, CREAM)
+	Lettering.num(self, Vector2(fx + 60, 71), "%03d" % fish, Lettering.L, CREAM)
 	var pr := pause_rect()
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.16, 0.12, 0.13, 0.85)
@@ -127,43 +124,50 @@ func _draw() -> void:
 	if show_controls:
 		_button(jump_center(), true, press_jump)
 		_button(slide_center(), false, press_slide)
-	if hint != "" and toasts.is_empty():  # one message at a time
-		var y := size.y * 0.335 + 5.0 * sin(_t * 5.0)
-		text(Vector2(size.x * 0.66, y), hint, 50, CREAM, 0.5, 13)  # clear of the cat
-	if toasts.size() > 0:
+	if not shout.is_empty():
+		_shout()
+	elif toasts.size() > 0:
 		_toast(toasts[0][0], toasts[0][1])
+	elif hint != "":
+		Lettering.put(self, Vector2(cx, 178), hint, Lettering.L - 4, CREAM, 0.5)
 	if zoom_k > 0.0:
 		_speed_lines()
+
+
+func _shout() -> void:
+	var t: float = shout[4]
+	var life := 0.75 if shout[3] < 2 else 1.15
+	var pop := 1.0 + 0.35 * exp(-t * 18.0) if t > 0.05 else lerpf(0.6, 1.14, t / 0.05)
+	var c := Vector2(size.x * 0.5, 172.0 + shout[2] * 0.2)
+	draw_set_transform(c, 0.0, Vector2(pop, pop))
+	Lettering.put(self, Vector2.ZERO, shout[0], shout[2], Color(shout[1], clampf((life - t) * 6.0, 0.0, 1.0)), 0.5)
+	draw_set_transform(Vector2.ZERO)
 
 
 func _toast(s: String, t: float) -> void:
 	var k := 1.0 - pow(1.0 - clampf(t * 4.0, 0.0, 1.0), 3.0)
 	k *= clampf((2.6 - t) * 5.0, 0.0, 1.0)
-	var tw := Ink.TEKO.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
-	var y := lerpf(-60.0, 142.0, k)
-	var r := Rect2(size.x * 0.5 - tw * 0.5 - 48, y, tw + 78, 50)
+	var tw := Lettering.width(s, Lettering.S, Lettering.BODY)
+	var r := Rect2((size.x - tw) * 0.5 - 40, lerpf(-60.0, 138.0, k), tw + 66, 46)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.10, 0.36, 0.38)
 	sb.border_color = Ink.LINE
 	sb.set_border_width_all(4)
-	sb.set_corner_radius_all(10)
+	sb.set_corner_radius_all(12)
 	draw_style_box(sb, r)
-	var c := r.position + Vector2(27, 25)
-	draw_polyline(Ink.pts([c + Vector2(-9, 0), c + Vector2(-2, 8), c + Vector2(11, -9)]), GOLD, 6.0, true)
-	draw_string(Ink.TEKO, r.position + Vector2(50, 37), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, CREAM)
+	var c := r.position + Vector2(25, 23)
+	draw_polyline(Ink.pts([c + Vector2(-8, 0), c + Vector2(-2, 7), c + Vector2(9, -7)]), GOLD, 5.0, true)
+	Lettering.put(self, r.position + Vector2(44, 32), s, Lettering.S, CREAM, 0.0, false, Lettering.BODY)
 
 
+## A few long streaks along the bottom, sliding steadily. The lane stays clean.
 func _speed_lines() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(_t * 24.0)
 	var a := minf(zoom_k * 4.0, 1.0)
-	for i in 14:
-		var y := rng.randf_range(0.0, 1.0)
-		if y > 0.36 and y < 0.74:  # the play lane stays clean
-			continue
-		var x := rng.randf_range(0.0, size.x)
-		var l := rng.randf_range(160, 420)
-		draw_colored_polygon(Ink.pts([Vector2(x, y * size.y), Vector2(x + l, y * size.y - 1.8), Vector2(x + l, y * size.y + 1.8)]), Color(1, 0.96, 0.82, 0.5 * a))
+	for i in 5:
+		var y := size.y * (0.80 + 0.045 * i)
+		var span := size.x + 700.0
+		var x := span - fposmod(_t * (1500.0 + 170.0 * i) + i * 431.0, span) - 350.0
+		draw_colored_polygon(Ink.pts([Vector2(x, y), Vector2(x + 330, y - 1.6), Vector2(x + 330, y + 1.6)]), Color(1, 0.96, 0.82, 0.38 * a))
 
 
 ## The cat's face, with the zoomies charge as a thin ring around it.

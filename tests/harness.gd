@@ -25,7 +25,7 @@ func setup(game: Game, args: PackedStringArray) -> void:
 	for a in args:
 		var k := a.trim_prefix("--").get_slice("=", 0)
 		opt[k] = a.get_slice("=", 1) if "=" in a else "1"
-		if k in ["demo", "unit", "fair", "touch", "gallery", "monkey"]:
+		if k in ["demo", "unit", "fair", "touch", "gallery", "monkey", "perf"]:
 			mode = k
 	g.rng.seed = int(opt.get("seed", "2026"))
 
@@ -49,6 +49,7 @@ func step(dt: float) -> void:
 		"touch": _touch(dt)
 		"gallery": _gallery()
 		"monkey": _monkey()
+		"perf": _perf()
 		_: _run_jobs()
 	if bot and g.state == "run":
 		_autopilot()
@@ -515,6 +516,32 @@ func _monkey() -> void:
 		_finish()
 
 
+# ---------------- Frame pacing ----------------
+
+var _last_us := 0
+var _ms: Array = []
+var _roofs := 0
+
+
+## Wall time of every frame on this machine. Spikes are what players call "clumsy".
+func _perf() -> void:
+	if not _started:
+		_started = true
+		g.go_home()
+		g.start()
+	bot = true
+	var now := Time.get_ticks_usec()
+	if _last_us > 0 and g.run_time > 1.0:
+		_ms.append((now - _last_us) / 1000.0)
+	_last_us = now
+	if _t > float(opt.get("secs", "60")):
+		var a := _ms.duplicate()
+		a.sort()
+		print("  perf: median %.2f ms, p99 %.2f, p99.9 %.2f, worst %.2f, frames over 8 ms: %d of %d" % [a[a.size() / 2], a[int(a.size() * 0.99)], a[int(a.size() * 0.999)], a[-1], a.filter(func(v): return v > 8.0).size(), a.size()])
+		check(a[int(a.size() * 0.99)] < 8.0, "no frame-time spikes")
+		_finish()
+
+
 # ---------------- Demo and touch ----------------
 
 func _demo() -> void:
@@ -534,6 +561,8 @@ func _demo() -> void:
 		g.start()
 	if opt.has("zoom") and g.state == "run" and g.stats.zoomies == 0 and _t > 1.6:
 		g._zoomies()
+	if opt.has("flip") and g.state == "run" and not g.grounded and g.vy > -250.0 and g.vy < 0.0 and g.flips_left > 0 and g.zoom_t <= 0.0:
+		g.jump(true)
 	if opt.has("die") and _t > float(opt.die):
 		bot = false
 

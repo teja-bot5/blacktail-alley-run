@@ -55,12 +55,10 @@ func _draw() -> void:
 		draw_colored_polygon(Ink.pts([c + Vector2(-22, 0), c + Vector2(0, -20), c + Vector2(22, 0), c + Vector2(15, 0), c + Vector2(15, 18), c + Vector2(-15, 18), c + Vector2(-15, 0)]), Ink.LINE)
 		draw_rect(Rect2(c + Vector2(-5, 4), Vector2(10, 14)), fill)
 	else:
-		var fs := int(size.y * 0.74)
-		var tw := Ink.TEKO.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		if tw > size.x - 64.0:
-			fs = int(fs * (size.x - 64.0) / tw)
-			tw = size.x - 64.0
-		draw_string(Ink.TEKO, c + Vector2(-tw * 0.5, fs * 0.31), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Ink.LINE)
+		var fs := int(size.y * 0.54)
+		while Lettering.width(label, fs) > size.x - 56.0:
+			fs -= 1
+		Lettering.put(self, c + Vector2(0, fs * 0.35), label, fs, Ink.LINE, 0.5, false)
 
 
 func _draw_collar(off: Vector2) -> void:
@@ -75,7 +73,4 @@ func _draw_collar(off: Vector2) -> void:
 	draw_polyline(band, col.darkened(0.35) if dim else col, 5.6, true)
 	draw_circle(c + Vector2(0, 12), 6.4, Ink.LINE, true, -1.0, true)
 	draw_circle(c + Vector2(0, 12), 4.4, Color(1.0, 0.80, 0.24), true, -1.0, true)
-	var tw := Ink.TEKO.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 27).x
-	var p := Vector2(size.x * 0.5 - tw * 0.5, 88)
-	draw_string_outline(Ink.TEKO, p, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 27, 9, Ink.LINE)
-	draw_string(Ink.TEKO, p, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 27, Color(1, 0.96, 0.86))
+	Lettering.put(self, Vector2(size.x * 0.5, 88), tag, 21, Lettering.CREAM, 0.5)

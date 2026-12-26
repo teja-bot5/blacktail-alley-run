@@ -161,7 +161,7 @@ Third-party material retains its own licence and is **not** covered by the MIT L
 
 | Asset | Licence | Details |
 |-------|---------|---------|
-| Teko font | SIL Open Font License 1.1 | [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt) |
+| Lilita One, Baloo 2 | SIL Open Font License 1.1 | [`assets/fonts`](assets/fonts) |
 | Quaternius cat model | CC0 (used in the earlier 3D prototype) | [`assets/cat/CREDITS.md`](assets/cat/CREDITS.md) |
 | `assets/art` | Derived from `docs/art-reference.png` | [`docs/ART.md`](docs/ART.md) |
 

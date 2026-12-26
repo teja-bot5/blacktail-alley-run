@@ -23,8 +23,8 @@ const EYE_C := Vector2(4.6, -0.6)  # eye, relative to the skull centre
 # front legs fold and reach; between them the cat is fully airborne twice.
 const HIND_DUTY := 0.26
 const FRONT_DUTY := 0.24
-const HIND_AIR := [[0.40, -50.0, -11.0, 2.2], [0.62, -4.0, -25.0, 1.5], [0.86, 47.0, -13.0, 0.2]]
-const FRONT_AIR := [[0.42, -36.0, -20.0, 2.3], [0.66, 6.0, -33.0, 1.5], [0.87, 49.0, -17.0, -0.3]]
+const HIND_AIR := [[0.40, -50.0, -11.0, 2.2], [0.62, -4.0, -25.0, 1.5], [0.86, 35.0, -12.0, 0.2]]
+const FRONT_AIR := [[0.42, -25.0, -18.0, 2.0], [0.66, 10.0, -29.0, 1.4], [0.87, 49.0, -17.0, -0.3]]
 const TAIL_N := 9
 const TAIL_LEN := 8.6
 # Leg indices: 0 hind-near, 1 hind-far, 2 front-near, 3 front-far.
@@ -50,7 +50,7 @@ var phase := 0.0
 var stride := 150.0        # px covered per gallop cycle
 var land := 0.0
 var _t := 0.0
-var _w := {"sit": 1.0, "air": 0.0, "slide": 0.0, "crouch": 0.0, "run": 0.0}
+var _w := {"sit": 1.0, "air": 0.0, "slide": 0.0, "crouch": 0.0, "tuck": 0.0}
 var _was_grounded := true
 var _prev_vy := 0.0
 var _tail_base := PI - 0.2
@@ -98,7 +98,7 @@ func _foot(i: int) -> Array:
 	for j in 3:
 		o[j] = cubic_interpolate(a[j + 1], b[j + 1], pre[j + 1], post[j + 1], t)
 	var lift := clampf(-o[1] / 20.0, 0.0, 1.0)
-	return [anchor + o[0], minf(o[1], 0.0), o[2], -7.0 - 6.0 * lift, -13.0 + 6.0 * lift]
+	return [anchor + o[0], minf(o[1], -9.0 * maxf(sin(o[2]), 0.0)), o[2], -7.0 - 6.0 * lift, -13.0 + 6.0 * lift]
 
 
 func _run_pose() -> Dictionary:
@@ -108,11 +108,11 @@ func _run_pose() -> Dictionary:
 	var feet := []
 	for i in 4:
 		feet.append(_foot(i))
-	var hip := Vector2(-31.0 - 8.0 * reach, -45.0 - 2.6 * hop - 3.4 * rock)
-	var sh := Vector2(27.0 + 7.0 * reach, -47.0 - 2.4 * hop + 3.6 * rock)
+	var hip := Vector2(-34.0 - 5.0 * reach, -46.0 - 2.0 * hop - 2.4 * rock)
+	var sh := Vector2(30.0 + 4.5 * reach, -48.0 - 1.8 * hop + 2.4 * rock)
 	return {
-		"hip": hip, "sh": sh, "arch": 5.0 - 11.0 * reach,
-		"head": Vector2(23.0 - 3.0 * reach, -19.0 - 2.2 * rock + 1.0 * hop), "hang": 0.05 * rock - 0.05 * reach, "feet": feet,
+		"hip": hip, "sh": sh, "arch": 1.5 - 7.0 * reach,
+		"head": Vector2(23.0 - 2.5 * reach, -19.0 - 2.4 * rock + 1.8 * hop), "hang": 0.05 * rock - 0.05 * reach, "feet": feet,
 		"tail": PI + 0.20 + 0.16 * rock, "curl": [0.0, -0.05, -0.07, -0.05, 0.02 + 0.05 * reach, 0.09, 0.13, 0.15, 0.13],
 		"ear": 0.2, "lid": 1.0,
 	}
@@ -139,12 +139,21 @@ func _air_pose(rise: float, fall: float) -> Dictionary:
 	return _mix(out, f, fall)
 
 
+## Curled up for the flip: a tight shape turns cleanly, loose legs flail.
+func _tuck_pose() -> Dictionary:
+	return {
+		"hip": Vector2(-21, -42), "sh": Vector2(19, -46), "arch": 15.0, "head": Vector2(19, -9), "hang": 0.42,
+		"feet": [[2, -21, 0.9, -14, -4], [6, -20, 0.9, -14, -4], [10, -24, 1.9, 0, 0], [14, -22, 1.9, 0, 0]],
+		"tail": PI + 0.5, "curl": [-0.15, -0.28, -0.34, -0.36, -0.36, -0.34, -0.3, -0.26, -0.2], "ear": 0.6, "lid": 1.0,
+	}
+
+
 func _crouch_pose(base: Dictionary) -> Dictionary:
 	var c := base.duplicate(true)
-	c.hip += Vector2(2, 13)
-	c.sh += Vector2(-2, 11)
-	c.arch += 6.0
-	c.head += Vector2(-2, 6)
+	c.hip += Vector2(1, 9)
+	c.sh += Vector2(-1, 8)
+	c.arch += 3.0
+	c.head += Vector2(-1, 4)
 	c.hang += 0.12
 	for f in c.feet:
 		if f[1] > -1.0:  # planted feet stay planted
@@ -211,6 +220,7 @@ func _process(delta: float) -> void:
 	_t += delta
 	if grounded and not _was_grounded:
 		land = clampf(_prev_vy / 1100.0, 0.35, 1.0)
+		phase = 0.46  # come down on the front paws and roll straight into the stride
 	_was_grounded = grounded
 	land = move_toward(land, 0.0, delta * 4.0)
 	var acc_up := -(vy - _prev_vy) / maxf(delta, 0.001) if not grounded else 0.0
@@ -226,6 +236,7 @@ func _process(delta: float) -> void:
 
 	var pose := _run_pose()
 	pose = _mix(pose, _air_pose(clampf(-vy / 900.0, 0.0, 1.0), clampf(vy / 900.0, 0.0, 1.0)), wa)
+	pose = _mix(pose, _tuck_pose(), _approach("tuck", 1.0 if spin != 0.0 else 0.0, 22.0, delta))
 	pose = _mix(pose, _slide_pose(), wsl)
 	pose = _mix(pose, _crouch_pose(pose), wc * (1.0 - wa))
 	pose = _mix(pose, _sit_pose(), ws)
@@ -390,7 +401,7 @@ func _draw() -> void:
 	if _pose.is_empty():
 		return
 	# Squash on landing, stretch along fast vertical moves; flip around the belly.
-	var st: float = clampf(absf(vy) / 1400.0, 0.0, 1.0) * 0.10 * _w.air - land * 0.13 * (1.0 - _w.sit)
+	var st: float = clampf(absf(vy) / 1400.0, 0.0, 1.0) * 0.07 * _w.air - land * 0.07 * (1.0 - _w.sit)
 	var xf := Transform2D(0.0, Vector2(1.0 - st * 0.7, 1.0 + st), 0.0, Vector2.ZERO)
 	if spin != 0.0:
 		var piv := Vector2(0, -44)

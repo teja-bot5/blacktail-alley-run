@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://bcbwi0388xrf3"
-path="res://.godot/imported/Teko-Bold.woff2-da0282ee42cff75418a954bd1e19b0cf.fontdata"
+uid="uid://b1cp46xka8ydp"
+path="res://.godot/imported/Baloo2-Bold.woff2-b771daa00428457f9e23409df2e40aac.fontdata"
 
 [deps]
 
-source_file="res://assets/fonts/Teko-Bold.woff2"
-dest_files=["res://.godot/imported/Teko-Bold.woff2-da0282ee42cff75418a954bd1e19b0cf.fontdata"]
+source_file="res://assets/fonts/Baloo2-Bold.woff2"
+dest_files=["res://.godot/imported/Baloo2-Bold.woff2-b771daa00428457f9e23409df2e40aac.fontdata"]
 
 [params]
 

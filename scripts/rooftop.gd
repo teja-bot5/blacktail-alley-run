@@ -93,11 +93,11 @@ func _ground_pickups(speed: float, landing: bool, want_milk: bool, decor_mat: Ma
 			if want_milk:
 				want_milk = false
 				milk_spots.append(Vector2(x + 60.0, -34.0))
-			elif roll < 0.42:
+			elif roll < 0.34:
 				for i in 4:
 					fish_spots.append(Vector2(x + i * 52.0, -34.0))
-			elif roll < 0.66:
-				var f := Flock.new(rng.randi_range(3, 6))
+			elif roll < 0.46:
+				var f := Flock.new(rng.randi_range(2, 4))
 				f.position = Vector2(x + 70.0, 1)
 				f.material = decor_mat
 				add_child(f)
@@ -282,7 +282,7 @@ func _decor() -> void:
 				0, 1: Art.stand(dc, "plant", Vector2(x, SLAB_Y + 6), 0.9, Color.WHITE, rng.randf() < 0.5)
 				2: Art.stand(dc, "dish", Vector2(x, SLAB_Y + 4), 1.15, Color.WHITE)
 				3: Art.stand(dc, "crow", Vector2(x, SLAB_Y + 5), 0.62, Color.WHITE, rng.randf() < 0.5)
-		x += rng.randf_range(180.0, 330.0)
+		x += rng.randf_range(320.0, 620.0)
 
 
 func _fairy_lights(y0: float) -> void:

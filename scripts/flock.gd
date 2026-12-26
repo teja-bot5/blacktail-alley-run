@@ -10,7 +10,7 @@ var _t := randf() * 10.0
 
 func _init(n := 5) -> void:
 	for i in n:
-		birds.append([Vector2(randf_range(-70, 70), 0), Vector2.ZERO, randf() * TAU, false, 1.0 if randf() < 0.5 else -1.0])
+		birds.append([Vector2((i - (n - 1) * 0.5) * 44.0 + randf_range(-9, 9), 0), Vector2.ZERO, randf() * TAU, false, 1.0 if randf() < 0.5 else -1.0])
 
 
 func scare() -> void:
