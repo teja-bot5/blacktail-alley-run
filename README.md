@@ -43,6 +43,8 @@ Maintained by [teja-bot5](https://github.com/teja-bot5).
 3. If prompted, allow installation from your browser or file manager.
 4. Install and play. Coming from v1.0.0? Uninstall it first, just this once.
 
+v2.0.0 is the only version to install. v1.0.0 is an old build and no longer updated.
+
 > [!WARNING]
 > This is a **debug APK** intended for testing. It is not a Play Store release. Android may display a security warning when installing it.
 
